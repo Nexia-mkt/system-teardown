@@ -1,0 +1,44 @@
+{
+  "name": "system-teardown",
+  "version": "1.0.0",
+  "description": "Universal Agent Skill for architecture discovery, AppSec OWASP auditing, Pre-Mortem/Post-Mortem analysis, As-Is vs To-Be blueprints, and self-contained 3D WebGL visualization.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Nexia-mkt <marketingnexia2@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nexia-mkt/system-teardown.git"
+  },
+  "homepage": "https://github.com/Nexia-mkt/system-teardown#readme",
+  "bugs": {
+    "url": "https://github.com/Nexia-mkt/system-teardown/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "system-teardown-scan": "./scripts/scan-repo.mjs",
+    "system-teardown-build": "./scripts/build-html.mjs",
+    "system-teardown-verify": "./scripts/verify-html.mjs"
+  },
+  "scripts": {
+    "scan": "node ./scripts/scan-repo.mjs",
+    "build-html": "node ./scripts/build-html.mjs",
+    "verify": "node ./scripts/verify-html.mjs",
+    "verify:template": "node ./scripts/verify-html.mjs ./assets/system-base-template.html"
+  },
+  "keywords": [
+    "agent-skills",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "gemini-cli",
+    "architecture",
+    "appsec",
+    "owasp",
+    "webgl",
+    "threejs",
+    "teardown",
+    "pre-mortem"
+  ]
+}

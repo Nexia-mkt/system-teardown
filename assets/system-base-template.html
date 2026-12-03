@@ -1,0 +1,2501 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>System Teardown 3D — Arquitectura Multiescala & Auditoria As-Is / To-Be</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0d13;
+      color: #e2e8f0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+    }
+
+    #glCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+      touch-action: none;
+    }
+
+    #vignetteLayer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      background: radial-gradient(
+        ellipse at 50% 48%,
+        rgba(11, 13, 19, 0.0) 40%,
+        rgba(8, 10, 15, 0.40) 74%,
+        rgba(3, 4, 8, 0.88) 100%
+      );
+    }
+
+    #labelLayer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 3;
+    }
+
+    .lod-tag {
+      position: absolute;
+      transform: translate(-50%, -120%);
+      pointer-events: none;
+      white-space: nowrap;
+      font-size: 12px;
+      line-height: 1.25;
+      padding: 3px 9px;
+      border-radius: 9999px;
+      background: rgba(11, 13, 19, 0.88);
+      border: 1px solid rgba(6, 182, 212, 0.36);
+      color: #e2e8f0;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.58);
+      backdrop-filter: blur(6px);
+    }
+
+    .lod-tag.is-macro {
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      border-color: rgba(6, 182, 212, 0.65);
+      color: #cffafe;
+    }
+
+    .lod-tag.is-failed {
+      border-color: rgba(236, 72, 153, 0.92);
+      color: #fbcfe8;
+    }
+
+    .lod-tag.is-fallback {
+      border-color: rgba(245, 158, 11, 0.92);
+      color: #fde68a;
+    }
+
+    /* Solo posicion: el aspecto lo da .fn-card (lo usa el respaldo WebGL2, que no tiene CSS2DRenderer) */
+    .lod-card {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+    }
+
+    /* Vidrio oscuro estilo Obsidian: #0b0d13 translucido, blur 10px y borde sutil */
+    .hud-glass {
+      background: rgba(11, 13, 19, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Paneles plegables: queda solo la cabecera y el panel deja de estirarse */
+    .hud-panel.is-collapsed .hud-panel-body { display: none; }
+    .hud-panel.is-collapsed { flex: 0 0 auto; height: auto; min-height: 0; align-self: flex-start !important; }
+    .hud-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .hud-collapse-btn {
+      width: 32px;
+      height: 32px;
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: transparent;
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .hud-collapse-btn:hover { color: #f8fafc; border-color: rgba(255, 255, 255, 0.18); }
+    .hud-collapse-btn svg { transition: transform 0.18s ease; }
+    .hud-panel.is-collapsed .hud-collapse-btn svg { transform: rotate(180deg); }
+
+    /* Tarjeta de funcion anclada con CSS2DRenderer: DOM real, fuera del pase UnrealBloomPass */
+    .fn-card {
+      width: 320px;
+      box-sizing: border-box;
+      pointer-events: auto;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(11, 13, 19, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+      color: #e2e8f0;
+      font-size: 12px;
+      line-height: 1.45;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    .fn-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .fn-card-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .fn-card-title svg { flex: 0 0 16px; }
+    .fn-card-title strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fn-card-sub { font-size: 12px; color: #94a3b8; flex: 0 0 auto; }
+    .fn-card-sig { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #a5f3fc; background: rgba(255, 255, 255, 0.04); border-radius: 6px; padding: 6px 8px; word-break: break-all; }
+    .fn-card-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .fn-card-cell { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); }
+    .fn-card-cell span { font-size: 12px; color: #94a3b8; }
+    .fn-card-cell b { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 700; }
+    .fn-card-notes { margin: 0; font-size: 12px; line-height: 1.5; color: #cbd5e1; }
+    .fn-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+    .fn-card-file { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fn-card-btn { flex: 0 0 auto; min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(6, 182, 212, 0.5); background: rgba(6, 182, 212, 0.12); color: #a5f3fc; font-size: 12px; cursor: pointer; }
+    .fn-card-btn:hover { background: rgba(6, 182, 212, 0.22); }
+
+    .hud-range {
+      accent-color: #06b6d4;
+      height: 5px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .hud-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .hud-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.28);
+      border-radius: 999px;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.42; transform: scale(0.82); }
+    }
+    .pulse-live {
+      animation: pulseDot 1.3s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glCanvas" aria-label="Simulador 3D multiescala As-Is vs To-Be"></canvas>
+  <div id="vignetteLayer" aria-hidden="true"></div>
+  <div id="labelLayer" aria-hidden="true"></div>
+
+  <!-- HUD Multiescala -->
+  <div class="fixed inset-0 pointer-events-none z-20 flex flex-col justify-between p-2.5 sm:p-3.5 gap-2">
+    <!-- Barra Superior -->
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="pointer-events-auto hud-glass rounded-xl px-3 py-2 flex flex-wrap items-center gap-2 max-w-full">
+        <div class="flex items-center gap-2">
+          <svg class="w-5 h-5 shrink-0 text-[#06b6d4]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="8.5" y="14" width="7" height="7" rx="1.5" />
+            <path d="M10 6.5h4M6.5 10v2.5h11V10M12 12.5V14" />
+          </svg>
+          <div>
+            <div id="sysTitle" class="text-sm font-semibold tracking-wide text-slate-100 leading-tight">SYSTEM TEARDOWN 3D</div>
+            <div id="sysSubtitle" class="text-xs text-slate-400 font-mono tabular-nums">3 macros · servicios · funciones</div>
+          </div>
+        </div>
+
+        <div class="h-6 w-px bg-slate-700/60 hidden sm:block"></div>
+
+        <!-- Interruptor AS-IS <-> TO-BE -->
+        <button id="btnModeToggle" type="button"
+          class="px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 transition cursor-pointer">
+          [ ACTUAL (AS-IS) &lt;-&gt; MAQUETADO CORREGIDO (TO-BE) ] · AS-IS
+        </button>
+
+        <!-- Selector Flujo en Vivo vs Rayos X de Riesgos -->
+        <div class="flex items-center rounded-lg bg-slate-900/90 border border-slate-700/70 p-0.5 text-xs font-mono">
+          <button id="btnViewFlow" type="button" class="px-2 py-0.5 rounded bg-cyan-500/25 text-cyan-100 cursor-pointer">
+            FLUJO EN VIVO
+          </button>
+          <button id="btnViewXray" type="button" class="px-2 py-0.5 rounded text-slate-300 hover:text-pink-200 cursor-pointer">
+            RAYOS X DE RIESGOS
+          </button>
+        </div>
+
+        <div id="lodBadge" class="text-xs font-mono px-2 py-1 rounded-lg bg-slate-900/80 border border-slate-700/70 text-cyan-200">
+          LOD: MACRO (&gt;45u) · 52.3u
+        </div>
+
+        <div id="cbAlertBanner" class="hidden text-xs font-mono px-2.5 py-1 rounded-lg bg-[#ec4899]/20 border border-[#ec4899]/70 text-pink-200 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-[#ec4899] pulse-live"></span>
+          <span id="cbAlertText">CIRCUIT BREAKER ABIERTO</span>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <button id="btnDisassembleAll" type="button"
+          class="hud-glass px-3 py-1.5 rounded-xl text-xs font-mono font-semibold border border-[#a855f7]/55 text-purple-200 hover:bg-[#a855f7]/20 transition cursor-pointer">
+          [ DESARMAR TODO (0%) ]
+        </button>
+        <button id="btnAutoTour" type="button"
+          class="hud-glass px-2.5 py-1.5 rounded-xl text-xs font-mono border border-cyan-500/35 text-cyan-200 hover:bg-cyan-500/15 transition cursor-pointer flex items-center gap-1.5">
+          <span id="autoTourDot" class="w-2 h-2 rounded-full bg-cyan-400"></span>
+          <span id="autoTourLabel">AUTO-TOUR: 8s</span>
+        </button>
+        <button id="btnResetView" type="button"
+          class="hud-glass px-2.5 py-1.5 rounded-xl text-xs font-mono text-slate-200 hover:text-cyan-300 border border-slate-700/70 transition cursor-pointer">
+          [ VISTA GLOBAL ]
+        </button>
+        <button id="btnMaximizeCanvas" type="button" aria-pressed="false"
+          class="hud-glass px-2.5 py-1.5 rounded-xl text-xs font-mono text-cyan-200 border border-cyan-500/35 hover:bg-cyan-500/15 transition cursor-pointer flex items-center gap-1.5">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+          <span id="maximizeLabel">MAXIMIZAR LIENZO</span>
+        </button>
+        <button id="btnToggleFilters" type="button" class="hud-glass px-2 py-1.5 rounded-xl text-xs font-mono text-cyan-300 border border-cyan-500/35 cursor-pointer">[ FILTROS ]</button>
+        <button id="btnToggleDetail" type="button" class="hud-glass px-2 py-1.5 rounded-xl text-xs font-mono text-purple-300 border border-purple-500/35 cursor-pointer">[ DETALLE ]</button>
+        <span id="engineBadge" class="text-xs font-mono px-2 py-1.5 rounded-xl hud-glass text-slate-300">THREE.JS ES</span>
+      </div>
+    </div>
+
+    <!-- Zona Media: Drawers Laterales -->
+    <div class="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch justify-between gap-2.5 overflow-hidden">
+      <!-- PANEL IZQUIERDO -->
+      <aside id="filtersDrawer" class="hud-panel pointer-events-auto hud-glass rounded-xl p-3 w-full lg:w-[345px] flex flex-col gap-2 min-h-0 max-h-[48vh] lg:max-h-full">
+        <div class="hud-panel-head shrink-0">
+          <span class="text-sm font-semibold text-slate-100">Explorador</span>
+          <button type="button" class="hud-collapse-btn" data-collapse="filtersDrawer" aria-expanded="true" aria-label="Plegar o desplegar el explorador">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+        </div>
+        <div class="hud-panel-body flex flex-col gap-2 min-h-0 flex-1">
+        <div class="relative shrink-0">
+          <input id="searchInput" type="text" placeholder="Buscar funcion, riesgo o nota (/)..."
+            class="w-full rounded-lg bg-[#0b0d13]/95 border border-slate-700/75 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          <div id="searchDropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-52 overflow-y-auto rounded-lg bg-[#0b0d13]/95 border border-cyan-500/45 shadow-2xl z-40 hud-scroll"></div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-1.5 shrink-0 text-xs">
+          <select id="fMacro" aria-label="Filtrar por Macro-Proceso" class="w-full rounded-lg bg-[#0b0d13]/95 border border-slate-700/75 px-2.5 py-1 text-xs text-slate-100">
+            <option value="">Macro-Proceso: Todos</option>
+          </select>
+          <select id="fService" aria-label="Filtrar por Servicio o DB" class="w-full rounded-lg bg-[#0b0d13]/95 border border-slate-700/75 px-2.5 py-1 text-xs text-slate-100">
+            <option value="">Componente / DB: Todos</option>
+          </select>
+          <div class="grid grid-cols-3 gap-1">
+            <select id="fSublayer" aria-label="Filtrar por Subcapa" class="rounded-lg bg-[#0b0d13]/95 border border-slate-700/75 px-1.5 py-1 text-xs text-slate-100">
+              <option value="-1">Subcapa</option>
+              <option value="0">Ingress/API</option>
+              <option value="1">Domain Logic</option>
+              <option value="2">Cache/Queue</option>
+              <option value="3">Persistence</option>
+            </select>
+            <select id="fType" aria-label="Filtrar por Tipo" class="rounded-lg bg-[#0b0d13]/95 border border-slate-700/75 px-1.5 py-1 text-xs text-slate-100">
+              <option value="">Tipo</option>
+              <option value="API">API</option>
+              <option value="Funcion">Funcion</option>
+              <option value="DB">DB</option>
+              <option value="Cola">Cola</option>
+            </select>
+            <select id="fStatus" aria-label="Filtrar por Estado" class="rounded-lg bg-[#0b0d13]/95 border border-slate-700/75 px-1.5 py-1 text-xs text-slate-100">
+              <option value="">Estado</option>
+              <option value="active">Activo</option>
+              <option value="failed">Fallo</option>
+              <option value="fallback">Fallback</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-4 gap-1 shrink-0 text-xs font-mono">
+          <button type="button" data-lod-dist="54" class="lod-jump px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-cyan-200 hover:border-cyan-400 cursor-pointer">&gt;45u</button>
+          <button type="button" data-lod-dist="30" class="lod-jump px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-purple-200 hover:border-purple-400 cursor-pointer">20-45u</button>
+          <button type="button" data-lod-dist="13" class="lod-jump px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-emerald-200 hover:border-emerald-400 cursor-pointer">8-20u</button>
+          <button type="button" data-lod-dist="6.5" class="lod-jump px-1.5 py-1 rounded bg-slate-900 border border-slate-700 text-pink-200 hover:border-pink-400 cursor-pointer">&lt;8u</button>
+        </div>
+
+        <div id="filteredList" class="flex-1 min-h-0 overflow-y-auto hud-scroll space-y-1.5 pr-1 text-xs"></div>
+
+        <div class="shrink-0 border-t border-slate-800/80 pt-2 space-y-1.5 text-xs">
+          <label class="block space-y-1">
+            <span class="flex justify-between font-mono text-slate-300">
+              <span>Desarmar Subcapas (uTeardown)</span>
+              <span id="valTeardown" class="text-[#a855f7]">0%</span>
+            </span>
+            <input id="sliderTeardown" type="range" min="0" max="100" value="0" class="w-full hud-range" />
+          </label>
+          <div class="grid grid-cols-2 gap-1 text-xs font-mono text-slate-300">
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#06b6d4]"></span><span>API / JSON</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#a855f7]"></span><span>IA / Logica</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#10b981]"></span><span>DB / Cache</span></div>
+            <div class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#ec4899]"></span><span>Fallo / Riesgo</span></div>
+            <div class="flex items-center gap-1.5 col-span-2"><span class="w-2.5 h-2.5 rounded-full bg-[#f59e0b]"></span><span>Fallback / SPOF / Circuit Breaker</span></div>
+          </div>
+        </div>
+        </div>
+      </aside>
+
+      <!-- PANEL DERECHO: Inspector & Self-Healing -->
+      <aside id="detailDrawer" class="hud-panel pointer-events-auto hud-glass rounded-xl p-3 w-full lg:w-[345px] flex flex-col gap-2 min-h-0 max-h-[48vh] lg:max-h-full">
+        <div class="hud-panel-head shrink-0">
+          <span class="text-sm font-semibold text-slate-100">Inspector</span>
+          <button type="button" class="hud-collapse-btn" data-collapse="detailDrawer" aria-expanded="true" aria-label="Plegar o desplegar el inspector">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+          </button>
+        </div>
+        <div class="hud-panel-body flex flex-col gap-2 min-h-0 flex-1">
+        <div class="flex items-start justify-between gap-2 shrink-0 border-b border-slate-800/80 pb-2">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5 mb-0.5">
+              <span id="detKindBadge" class="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">SISTEMA</span>
+              <span id="detStateBadge" class="text-xs font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">ACTIVO</span>
+            </div>
+            <div id="detTitle" class="text-sm font-semibold text-slate-100 truncate">Panoramica Arquitectonica</div>
+            <div id="detPath" class="text-xs font-mono text-slate-400 truncate">As-Is vs To-Be</div>
+          </div>
+          <span id="detMetricsPill" class="shrink-0 text-xs font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200">
+            Salud --
+          </span>
+        </div>
+
+        <div id="detBody" class="flex-1 min-h-0 overflow-y-auto hud-scroll space-y-2 pr-1 text-xs">
+          <div id="detSigBox" class="hidden p-2 rounded-lg bg-slate-900/90 border border-slate-800 font-mono text-cyan-200 break-all"></div>
+          <p id="detNotes" class="text-xs text-slate-300 leading-relaxed">
+            Alterna [ AS-IS &lt;-&gt; TO-BE ] arriba para comparar el estado actual frente al maquetado blindado, activa [ RAYOS X DE RIESGOS ] o avanza paso a paso abajo.
+          </p>
+          <div id="detFallbackBox" class="hidden p-2 rounded-lg bg-amber-950/30 border border-amber-500/40 text-amber-100"></div>
+          <div id="detRisksBox" class="space-y-1.5"></div>
+          <div id="detChainBox" class="space-y-1.5"></div>
+        </div>
+
+        <div class="shrink-0 border-t border-slate-800/80 pt-2 space-y-1.5 text-xs font-mono">
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btnSimFault" type="button" class="px-2 py-1.5 rounded-lg bg-[#ec4899]/20 border border-[#ec4899]/60 text-pink-200 hover:bg-[#ec4899]/30 transition cursor-pointer">
+              [ SIMULAR FALLO ]
+            </button>
+            <button id="btnRepairNode" type="button" class="px-2 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/30 transition cursor-pointer">
+              [ REPARAR NODO ]
+            </button>
+          </div>
+          <button id="btnOpenFn3D" type="button" class="hidden w-full px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/60 text-cyan-100 hover:bg-cyan-500/30 transition cursor-pointer">
+            [ ABRIR HTML 3D DE FUNCIÓN ]
+          </button>
+        </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Zona Inferior: Leyenda Interactiva de Siluetas (Izquierda) + Step-by-Step Debugger (Derecha) -->
+    <div class="flex flex-col xl:flex-row items-stretch xl:items-end justify-between gap-2">
+      <!-- Esquina Inferior Izquierda: Leyenda Interactiva de Siluetas 3D -->
+      <section id="silhouetteLegend" aria-label="Leyenda interactiva de siluetas arquitectonicas 3D"
+        class="hud-panel pointer-events-auto hud-glass rounded-xl px-2.5 py-2 w-full xl:w-[530px] shrink-0 flex flex-col gap-1.5 text-xs">
+        <div class="hud-panel-head">
+          <span class="font-mono font-semibold text-cyan-300 tracking-wide">SILUETAS 3D · ROL ARQUITECTONICO</span>
+          <span class="flex items-center gap-1.5">
+            <button id="btnLegendReset" type="button"
+              class="px-2 py-0.5 rounded bg-slate-900/90 border border-cyan-400/50 text-xs font-mono text-cyan-200 hover:border-cyan-300 cursor-pointer">
+              [ TODOS ]
+            </button>
+            <button type="button" class="hud-collapse-btn" data-collapse="silhouetteLegend" aria-expanded="true" aria-label="Plegar o desplegar la leyenda">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+          </span>
+        </div>
+        <div id="legendButtonsGrid" class="hud-panel-body grid grid-cols-2 sm:grid-cols-5 gap-1"></div>
+      </section>
+
+      <!-- Step-by-Step Debugger (Iconos SVG Vectoriales, Cero Emojis) -->
+      <div id="dbgPanel" class="hud-panel pointer-events-auto hud-glass rounded-xl px-3 py-2 w-full xl:flex-1 flex flex-col gap-1.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <span class="font-mono text-cyan-300 shrink-0">STEP DEBUGGER</span>
+            <select id="dbgTraceSelect" aria-label="Seleccionar traza de depuracion" class="rounded-lg bg-[#0b0d13] border border-slate-700/80 px-2 py-1 text-xs text-slate-100 min-w-[170px] max-w-xs truncate"></select>
+            <span id="dbgStepCounter" class="font-mono text-purple-200 shrink-0">Paso 0 / 0 · 0 ms</span>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btnDbgPrev" type="button" aria-label="Paso anterior" title="Paso anterior"
+              class="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:border-cyan-400 cursor-pointer">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M19 20 9 12l10-8v16Z" /><path d="M5 19V5" />
+              </svg>
+            </button>
+            <button id="btnDbgPlay" type="button" aria-label="Reproducir o pausar traza" title="Reproducir o pausar"
+              class="p-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/30 cursor-pointer">
+              <svg id="iconDbgPlay" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="6 4 20 12 6 20 6 4" />
+              </svg>
+            </button>
+            <button id="btnDbgNext" type="button" aria-label="Paso siguiente" title="Paso siguiente"
+              class="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:border-cyan-400 cursor-pointer">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M5 4l10 8-10 8V4Z" /><path d="M19 5v14" />
+              </svg>
+            </button>
+            <button id="btnDbgReset" type="button" aria-label="Reiniciar depurador"
+              class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:border-cyan-400 font-mono cursor-pointer">
+              Reiniciar
+            </button>
+            <button type="button" class="hud-collapse-btn" data-collapse="dbgPanel" aria-expanded="true" aria-label="Plegar o desplegar el detalle del depurador">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="dbgPayloadBar" class="hud-panel-body font-mono text-slate-300 bg-[#0b0d13]/85 border border-slate-800 rounded-lg px-2.5 py-1 truncate">
+          Payload activo: Pulsa Siguiente o Play para recorrer la peticion funcion por funcion.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Inspector 3D Dedicado por Funcion -->
+  <div id="fnModal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="hud-glass rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden border border-cyan-400/50">
+      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div id="fnModalSub" class="text-xs font-mono text-cyan-300">INSPECTOR 3D INTERNO DE FUNCION</div>
+          <h2 id="fnModalTitle" class="text-sm font-semibold text-slate-100 font-mono">fn()</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btnDownloadFnHtml" type="button" class="px-3 py-1.5 rounded-lg bg-[#a855f7]/25 border border-[#a855f7]/60 text-purple-100 text-xs font-mono cursor-pointer">
+            Descargar HTML 3D
+          </button>
+          <button id="btnCloseFnModal" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-300 cursor-pointer">
+            Cerrar (Esc)
+          </button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-0 flex-1 min-h-[380px]">
+        <div class="md:col-span-2 relative min-h-[300px] bg-[#0b0d13]">
+          <canvas id="fnCanvas" class="w-full h-full block"></canvas>
+        </div>
+        <div id="fnModalSteps" class="p-4 border-t md:border-t-0 md:border-l border-slate-800 overflow-y-auto hud-scroll space-y-2 text-xs"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastBanner" class="hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl hud-glass border border-cyan-400/50 text-xs font-mono text-cyan-200"></div>
+
+  <!-- __SYSTEM_TEARDOWN_INJECT__ -->
+
+  <script type="module">
+    const AUTO_TOUR_DELAY_MS = 8000;
+    const AUTO_TOUR_HOP_MS = 2800;
+    const SUBLAYER_NAMES = ["Ingress / API", "Domain Logic", "Cache / Queue", "Persistence"];
+    const FLOW_COLORS = {
+      API: [0.024, 0.714, 0.831],       // #06b6d4
+      AI: [0.659, 0.333, 0.969],        // #a855f7
+      DB: [0.063, 0.725, 0.506],        // #10b981
+      CACHE: [0.220, 0.741, 0.973],     // #38bdf8
+      ERROR: [0.925, 0.282, 0.600],     // #ec4899
+      FALLBACK: [0.961, 0.620, 0.043],  // #f59e0b
+    };
+
+    const ARCHETYPE_ORDER = [
+      "macro-domain", "api-gateway", "microservice", "database-sql", "database-vector",
+      "cache", "queue-broker", "ai-engine", "external-api", "function",
+    ];
+    const ARCHETYPE_META = {
+      "macro-domain": {
+        label: "Macro", full: "macro-domain · Carcasa Prismatica Fresnel", hex: "#06b6d4", rgb: FLOW_COLORS.API,
+        svg: `<polygon points="8,3 16,3 21,8 21,16 16,21 8,21 3,16 3,8" /><path d="M8,3v18M16,3v18M3,12h18" opacity="0.45" />`,
+      },
+      "api-gateway": {
+        label: "Gateway", full: "api-gateway · Prisma Hexagonal + Anillo Orbital", hex: "#06b6d4", rgb: FLOW_COLORS.API,
+        svg: `<polygon points="12,6 19,9.5 19,16.5 12,20 5,16.5 5,9.5" /><ellipse cx="12" cy="4.2" rx="7.5" ry="2" />`,
+      },
+      "microservice": {
+        label: "Microsvc", full: "microservice · Bloque Biselado (4 Placas uTeardown)", hex: "#06b6d4", rgb: FLOW_COLORS.API,
+        svg: `<rect x="4" y="4" width="16" height="16" rx="2.5" /><path d="M4,8h16M4,12h16M4,16h16" />`,
+      },
+      "database-sql": {
+        label: "DB SQL", full: "database-sql · 3 Discos Luminosos (#10b981)", hex: "#10b981", rgb: FLOW_COLORS.DB,
+        svg: `<ellipse cx="12" cy="5.5" rx="7" ry="2.2" /><path d="M5,5.5v4c0,1.2,3.1,2.2,7,2.2s7-1,7-2.2v-4M5,11.5v4c0,1.2,3.1,2.2,7,2.2s7-1,7-2.2v-4" />`,
+      },
+      "database-vector": {
+        label: "Vector DB", full: "database-vector · 3 Discos Vectoriales (#a855f7)", hex: "#a855f7", rgb: FLOW_COLORS.AI,
+        svg: `<ellipse cx="12" cy="5.5" rx="7" ry="2.2" /><path d="M5,5.5v4c0,1.2,3.1,2.2,7,2.2s7-1,7-2.2v-4M5,11.5v4c0,1.2,3.1,2.2,7,2.2s7-1,7-2.2v-4M12,3v18" />`,
+      },
+      "cache": {
+        label: "Cache", full: "cache · Cubo Compacto Alta Frecuencia (#38bdf8)", hex: "#38bdf8", rgb: FLOW_COLORS.CACHE,
+        svg: `<rect x="5" y="5" width="14" height="14" rx="1.5" /><rect x="8.5" y="8.5" width="7" height="7" rx="1" />`,
+      },
+      "queue-broker": {
+        label: "Queue", full: "queue-broker · Capsula Horizontal Segmentada", hex: "#a3e635", rgb: [0.639, 0.902, 0.208],
+        svg: `<rect x="2.5" y="7" width="19" height="10" rx="5" /><path d="M8.5,7v10M15.5,7v10" /><circle cx="5.8" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="18.2" cy="12" r="1" fill="currentColor" />`,
+      },
+      "ai-engine": {
+        label: "AI Engine", full: "ai-engine · Icosaedro Geodesico + Nucleo Pulsante", hex: "#ec4899", rgb: FLOW_COLORS.AI,
+        svg: `<polygon points="12,2.5 20,7.5 20,16.5 12,21.5 4,16.5 4,7.5" /><path d="M12,2.5v19M4,7.5l16,9M20,7.5l-16,9" opacity="0.5" /><circle cx="12" cy="12" r="2.8" fill="currentColor" />`,
+      },
+      "external-api": {
+        label: "Ext API", full: "external-api · Octaedro/Diamante Perimetral", hex: "#94a3b8", rgb: [0.580, 0.639, 0.722],
+        svg: `<polygon points="12,2.5 21,12 12,21.5 3,12" /><path d="M3,12h18M12,2.5v19" opacity="0.5" />`,
+      },
+      "function": {
+        label: "fn()", full: "function · Esfera Interna Escalada por Grado/Complejidad", hex: "#a855f7", rgb: FLOW_COLORS.AI,
+        svg: `<circle cx="12" cy="12" r="4.5" /><path d="M12,3v4M12,17v4M3,12h4M17,12h4" />`,
+      },
+    };
+
+    function resolveServiceArchetype(s) {
+      if (s.archetype && ARCHETYPE_META[s.archetype]) return s.archetype;
+      const nm = `${s.id || ""} ${s.name || ""} ${s.notes || ""}`.toLowerCase();
+      if (/(ingest|scraper|odds|external|provider|webhook|third[_-]?party|connector|espn|feed)/.test(nm)) return "external-api";
+      if (/(gateway|auth|security|proxy|router|server|ingress|waf|middleware)/.test(nm)) return "api-gateway";
+      if (/(cache|redis|memcache|ttl|session)/.test(nm)) return "cache";
+      if (/(queue|broker|kafka|rabbit|bull|celery|worker|dlq|outbox|stream|breaker|scripts)/.test(nm)) return "queue-broker";
+      if (/(vector|embed|chroma|pinecone|qdrant|faiss|pgvector|similarity|stats)/.test(nm)) return "database-vector";
+      if (s.kind === "DB" || /(^db$|\/db|database|sql|postgres|neon|sqlite|prisma|migration|schema|replica)/.test(nm)) return "database-sql";
+      if (/(ai|brain|llm|agent|model|ml|calibrat|neural|predict|optimiz)/.test(nm)) return "ai-engine";
+      if (s.kind === "Cola") return "queue-broker";
+      return "microservice";
+    }
+
+    function getArchetypeColor(arch) {
+      return (ARCHETYPE_META[arch] || ARCHETYPE_META["microservice"]).rgb;
+    }
+
+    function buildDemoDualArchitecture() {
+      const macros = [
+        { id: "M1", name: "Ingesta & Edge Security Gateway", pos: [-22, 0, 9], radii: [12.0, 8.8, 12.2], notes: "Clientes, gateway de seguridad y conectores externos." },
+        { id: "M2", name: "Core Transaccional & Domain Services", pos: [0, 0, -10], radii: [15.2, 9.2, 12.8], notes: "Enrutamiento API, compilacion y reglas de negocio." },
+        { id: "M3", name: "Motor Cognitivo IA & Persistencia", pos: [22, 0, 9], radii: [13.5, 8.8, 12.5], notes: "Agentes IA, colas asincronas y bases de datos." },
+      ];
+      function makeDemoSnap(isToBe) {
+        const svcs = [
+          { id: "svc-edge", macroId: "M1", name: "Web Client Shell", kind: "API", archetype: "microservice", isDrum: false, pos: [-26, 0, 12], fallbackTo: "svc-cache", riskLevel: isToBe ? "none" : "medium", spof: !isToBe, notes: "Frontend principal SPA." },
+          { id: "svc-auth", macroId: "M1", name: "Auth & Edge Gateway", kind: "API", archetype: "api-gateway", isDrum: false, pos: [-17, 1, 12], fallbackTo: "svc-api", riskLevel: "none", spof: false, notes: "ECDH + AES-GCM y enrutamiento." },
+          { id: "svc-ingest", macroId: "M1", name: "External Odds API", kind: "API", archetype: "external-api", isDrum: false, pos: [-32, 1.2, 2], fallbackTo: "svc-queue", riskLevel: isToBe ? "none" : "high", spof: !isToBe, notes: "Integracion externa en perimetro." },
+          { id: "svc-queue", macroId: "M1", name: "Ingest Queue Broker", kind: "Cola", archetype: "queue-broker", isDrum: true, pos: [-16, -1, 5], fallbackTo: "svc-replica", riskLevel: "none", spof: false, notes: "Cola horizontal segmentada." },
+          { id: "svc-api", macroId: "M2", name: "REST Core Service", kind: "API", archetype: "microservice", isDrum: false, pos: [-7, 0.5, -5], fallbackTo: "svc-cache", riskLevel: "none", spof: false, notes: "Endpoints de consulta y boleto." },
+          { id: "svc-compiler", macroId: "M2", name: "Odds Compiler", kind: "Funcion", archetype: "microservice", isDrum: false, pos: [0, 1, -5], fallbackTo: "svc-cache", riskLevel: "none", spof: false, notes: "Matrices Poisson y vig." },
+          { id: "svc-sgp", macroId: "M2", name: "SGP Conflict Service", kind: "Funcion", archetype: "microservice", isDrum: false, pos: [7, 0.5, -5], fallbackTo: "svc-compiler", riskLevel: "none", spof: false, notes: "Reglas anti-conflicto." },
+          { id: "svc-cache", macroId: "M2", name: "Market Redis Cache", kind: "Cola", archetype: "cache", isDrum: false, pos: [4, -1, -14], fallbackTo: "svc-replica", riskLevel: "none", spof: false, notes: "Cache-Aside de alta frecuencia." },
+          { id: "svc-brain", macroId: "M3", name: "AI Calibration Engine", kind: "Funcion", archetype: "ai-engine", isDrum: false, pos: [17, 1, 12], fallbackTo: "svc-compiler", riskLevel: isToBe ? "none" : "high", spof: !isToBe, notes: "Calibracion Platt y Kelly." },
+          { id: "svc-vector", macroId: "M3", name: "Vector Embeddings DB", kind: "DB", archetype: "database-vector", isDrum: true, pos: [18, -1, 4], fallbackTo: "svc-replica", riskLevel: "none", spof: false, notes: "3 discos vectoriales #a855f7." },
+          { id: "svc-pg", macroId: "M3", name: "Primary SQL DB", kind: "DB", archetype: "database-sql", isDrum: true, pos: [25, -0.5, 4], fallbackTo: "svc-replica", riskLevel: isToBe ? "none" : "critical", spof: !isToBe, notes: "3 discos SQL esmeralda #10b981." },
+          { id: "svc-replica", macroId: "M3", name: "SQLite WAL Replica", kind: "DB", archetype: "database-sql", isDrum: true, pos: [27, -1, 12], fallbackTo: "svc-cache", riskLevel: "none", spof: false, notes: "Contingencia SQL WAL." },
+        ];
+        if (isToBe) {
+          svcs.push({ id: "svc-tobe-cb", macroId: "M2", name: "To-Be Circuit Breaker", kind: "Cola", archetype: "queue-broker", isDrum: true, pos: [-4, 3.2, -14], fallbackTo: "svc-cache", riskLevel: "none", spof: false, isAddedInToBe: true, notes: "Proteccion Bulkhead y fallback." });
+        }
+        const fns = [];
+        const svcMapLocal = Object.fromEntries(svcs.map((s) => [s.id, s]));
+        for (const s of svcs) {
+          for (let sub = 0; sub < 4; sub++) {
+            const idx = fns.length;
+            const comp = 2 + ((idx * 3) % 7);
+            fns.push({
+              id: `fn-${idx + 1}`, index: idx, name: `${s.id.replace("svc-", "")}_step_${sub}`,
+              serviceId: s.id, macroId: s.macroId, sublayerIndex: sub, sublayerName: SUBLAYER_NAMES[sub],
+              nodeType: s.kind, signature: `(ctx) -> Step${sub}Out`, file: `src/${s.id}.mjs:${20 + sub * 18}`,
+              latencyMs: isToBe ? 6 + sub * 2 : 18 + sub * 6, errorRate: isToBe ? 0.05 : (s.spof ? 2.4 : 0.2),
+              riskLevel: isToBe ? "none" : s.riskLevel, spof: isToBe ? false : s.spof,
+              riskCodes: (!isToBe && s.spof) ? ["RES-SPOF"] : [],
+              fallbackRule: `Redirige a ${s.fallbackTo}`, notes: s.notes,
+              localX: ((sub % 2) - 0.5) * 0.9, localZ: (sub < 2 ? 0.5 : -0.5), plateBaseY: (1.5 - sub) * 0.92,
+              worldPos: [s.pos[0], s.pos[1] + (1.5 - sub) * 0.92, s.pos[2]], degree: 2 + (sub % 3), complexity: comp, upstream: [], downstream: [], radius: Number((0.21 + 0.045 * comp * 0.4).toFixed(3)),
+              internalSteps: [{ title: "1. Contrato", detail: s.name, color: "#06b6d4", ms: 4 }, { title: "2. Logica", detail: s.notes, color: "#a855f7", ms: 8 }],
+            });
+          }
+        }
+        const pipes = [];
+        for (let i = 0; i < fns.length - 1; i++) {
+          const u = i, v = (i + 1) % fns.length;
+          const ft = fns[v].nodeType === "DB" ? "DB" : (fns[v].macroId === "M3" ? "AI" : "API");
+          pipes.push({ id: pipes.length, u, v, flowType: ft, isFallback: false, tier: fns[u].macroId !== fns[v].macroId ? "macro" : "service", mode: (!isToBe && fns[u].spof) ? 1.0 : 0.0 });
+          fns[u].downstream.push(v); fns[v].upstream.push(u);
+        }
+        for (const s of svcs) {
+          const fb = svcMapLocal[s.fallbackTo];
+          if (!fb) continue;
+          const a = fns.find((f) => f.serviceId === s.id), b = fns.find((f) => f.serviceId === fb.id);
+          if (a && b) pipes.push({ id: pipes.length, u: a.index, v: b.index, flowType: "FALLBACK", isFallback: true, tier: "fallback", mode: -1.0 });
+        }
+        const pulses = pipes.map((p, k) => ({ pipeId: p.id, phase: (k * 0.19) % 1, speed: 0.28, size: 1.2 }));
+        const traces = [{
+          id: "t-demo", name: `Flujo ${isToBe ? "To-Be Blindado" : "As-Is"}: Client -> API -> AI -> DB`,
+          steps: [0, 16, 32, 40].filter((x) => x < fns.length).map((idx, k) => ({
+            fnIndex: idx, pipeId: idx, latencyMs: fns[idx].latencyMs, payload: JSON.stringify({ step: k + 1, fn: fns[idx].name, status: fns[idx].riskLevel }),
+          })),
+        }];
+        return { macros, services: svcs, functions: fns, pipes, pulses, traces };
+      }
+      return {
+        schemaVersion: "2.0.0", project: "system-teardown-demo",
+        meta: { healthScoreAsIs: 58, healthScoreToBe: 95, filesScanned: 12, totals: { critical: 1, high: 2, medium: 1, spofs: 4 } },
+        findings: [{ id: "F-001", rule: "RES-SPOF", severity: "HIGH", file: "src/db.mjs", line: 24, serviceId: "svc-pg", fnId: "fn-41", message: "Base primaria sin Circuit Breaker activo." }],
+        asIs: makeDemoSnap(false),
+        toBe: makeDemoSnap(true),
+      };
+    }
+
+    const RAW_DATA = window.__SYSTEM_TEARDOWN_DATA__ || buildDemoDualArchitecture();
+    const ROOT_PAYLOAD = RAW_DATA.asIs && RAW_DATA.toBe
+      ? RAW_DATA
+      : {
+          schemaVersion: "2.0.0",
+          project: RAW_DATA.project || "system-teardown",
+          meta: { healthScoreAsIs: 78, healthScoreToBe: 95, totals: { critical: 0, high: 0, medium: 0, spofs: 0 } },
+          findings: [],
+          asIs: RAW_DATA,
+          toBe: RAW_DATA,
+        };
+
+    // Estado activo del motor (alterna asIs <-> toBe, Flow <-> Risk X-Ray y filtro por silueta)
+    const state = {
+      mode: "asIs",      // "asIs" | "toBe"
+      viewMode: "flow",  // "flow" | "xray"
+      activeArchetypeFilter: "",
+      selectedFnId: -1,
+      selectedServiceId: "",
+      hoverFnId: -1,
+      globalTeardownTarget: 0.0,
+      globalTeardownCurrent: 0.0,
+      filters: { macro: "", service: "", sublayer: -1, type: "", status: "", query: "" },
+      isolatedFnSet: null,
+      isolatedSvcSet: null,
+      currentDist: 52.3,
+      autoTourEnabled: true,
+      autoTourActive: false,
+      lastInputAt: performance.now(),
+      lastPointerX: -999,
+      lastPointerY: -999,
+      lastTourSwitchAt: 0,
+      tourCursor: 0,
+      dbgTraceIdx: 0,
+      dbgStepIdx: -1,
+      dbgPlaying: false,
+      dbgTimer: 0,
+    };
+
+    let sysData = ROOT_PAYLOAD.asIs;
+    let macroMap = {};
+    let svcMap = {};
+    function indexActiveSnapshot() {
+      sysData = state.mode === "toBe" ? ROOT_PAYLOAD.toBe : ROOT_PAYLOAD.asIs;
+      macroMap = Object.fromEntries(sysData.macros.map((m) => [m.id, m]));
+      for (let idx = 0; idx < sysData.services.length; idx++) {
+        const s = sysData.services[idx];
+        s.archetype = resolveServiceArchetype(s);
+        if (s.failed === undefined) s.failed = false;
+        if (s.fallbackActive === undefined) s.fallbackActive = false;
+        if (s.localTeardown === undefined) s.localTeardown = 0;
+        if (s.localTeardownTarget === undefined) s.localTeardownTarget = 0;
+        // Garantizar que external-api viva en el perimetro exterior del macro-dominio
+        const m = macroMap[s.macroId];
+        if (s.archetype === "external-api" && m) {
+          const dx = s.pos[0] - m.pos[0], dz = s.pos[2] - m.pos[2], distXZ = Math.hypot(dx, dz);
+          if (distXZ < 9.8) {
+            const ang = distXZ > 0.2 ? Math.atan2(dz, dx) : (-0.7 + idx * 0.9);
+            s.pos = [Number((m.pos[0] + Math.cos(ang) * 11.4).toFixed(2)), s.pos[1], Number((m.pos[2] + Math.sin(ang) * 11.4).toFixed(2))];
+          }
+        }
+      }
+      svcMap = Object.fromEntries(sysData.services.map((s) => [s.id, s]));
+      for (const f of sysData.functions) {
+        const deg = Math.max(1, Number(f.degree || ((f.upstream?.length || 0) + (f.downstream?.length || 0)) || 1));
+        const comp = Number(f.complexity || Math.min(10, 1 + (f.latencyMs || 12) / 18));
+        f.complexity = Number(comp.toFixed(1));
+        f.radius = Number((0.19 + 0.048 * Math.sqrt(deg) + 0.008 * comp).toFixed(3));
+      }
+    }
+    indexActiveSnapshot();
+
+    // DOM refs
+    const canvas = document.getElementById("glCanvas");
+    const labelLayer = document.getElementById("labelLayer");
+    const sysTitle = document.getElementById("sysTitle");
+    const sysSubtitle = document.getElementById("sysSubtitle");
+    const btnModeToggle = document.getElementById("btnModeToggle");
+    const btnViewFlow = document.getElementById("btnViewFlow");
+    const btnViewXray = document.getElementById("btnViewXray");
+    const lodBadge = document.getElementById("lodBadge");
+    const cbAlertBanner = document.getElementById("cbAlertBanner");
+    const cbAlertText = document.getElementById("cbAlertText");
+    const btnDisassembleAll = document.getElementById("btnDisassembleAll");
+    const sliderTeardown = document.getElementById("sliderTeardown");
+    const valTeardown = document.getElementById("valTeardown");
+    const btnAutoTour = document.getElementById("btnAutoTour");
+    const autoTourDot = document.getElementById("autoTourDot");
+    const autoTourLabel = document.getElementById("autoTourLabel");
+    const btnResetView = document.getElementById("btnResetView");
+    const btnToggleFilters = document.getElementById("btnToggleFilters");
+    const btnToggleDetail = document.getElementById("btnToggleDetail");
+    const filtersDrawer = document.getElementById("filtersDrawer");
+    const detailDrawer = document.getElementById("detailDrawer");
+    const engineBadge = document.getElementById("engineBadge");
+
+    const searchInput = document.getElementById("searchInput");
+    const searchDropdown = document.getElementById("searchDropdown");
+    const fMacro = document.getElementById("fMacro");
+    const fService = document.getElementById("fService");
+    const fSublayer = document.getElementById("fSublayer");
+    const fType = document.getElementById("fType");
+    const fStatus = document.getElementById("fStatus");
+    const filteredList = document.getElementById("filteredList");
+
+    const detKindBadge = document.getElementById("detKindBadge");
+    const detStateBadge = document.getElementById("detStateBadge");
+    const detTitle = document.getElementById("detTitle");
+    const detPath = document.getElementById("detPath");
+    const detMetricsPill = document.getElementById("detMetricsPill");
+    const detSigBox = document.getElementById("detSigBox");
+    const detNotes = document.getElementById("detNotes");
+    const detFallbackBox = document.getElementById("detFallbackBox");
+    const detRisksBox = document.getElementById("detRisksBox");
+    const detChainBox = document.getElementById("detChainBox");
+    const btnSimFault = document.getElementById("btnSimFault");
+    const btnRepairNode = document.getElementById("btnRepairNode");
+    const btnOpenFn3D = document.getElementById("btnOpenFn3D");
+
+    const dbgTraceSelect = document.getElementById("dbgTraceSelect");
+    const dbgStepCounter = document.getElementById("dbgStepCounter");
+    const dbgPayloadBar = document.getElementById("dbgPayloadBar");
+    const btnDbgPrev = document.getElementById("btnDbgPrev");
+    const btnDbgPlay = document.getElementById("btnDbgPlay");
+    const iconDbgPlay = document.getElementById("iconDbgPlay");
+    const btnDbgNext = document.getElementById("btnDbgNext");
+    const btnDbgReset = document.getElementById("btnDbgReset");
+
+    const fnModal = document.getElementById("fnModal");
+    const fnModalTitle = document.getElementById("fnModalTitle");
+    const fnModalSub = document.getElementById("fnModalSub");
+    const fnModalSteps = document.getElementById("fnModalSteps");
+    const fnCanvas = document.getElementById("fnCanvas");
+    const btnDownloadFnHtml = document.getElementById("btnDownloadFnHtml");
+    const btnCloseFnModal = document.getElementById("btnCloseFnModal");
+    const legendButtonsGrid = document.getElementById("legendButtonsGrid");
+    const btnLegendReset = document.getElementById("btnLegendReset");
+    const toastBanner = document.getElementById("toastBanner");
+
+    function showToast(msg) {
+      toastBanner.textContent = msg;
+      toastBanner.classList.remove("hidden");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastBanner.classList.add("hidden"), 2500);
+    }
+
+    function makeEl(tag, cls, txt = "") {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (txt) el.textContent = txt;
+      return el;
+    }
+
+    function countArchetypeItems(role) {
+      if (role === "macro-domain") return sysData.macros.length;
+      if (role === "function") return sysData.functions.length;
+      return sysData.services.filter((s) => s.archetype === role).length;
+    }
+
+    function renderSilhouetteLegend() {
+      if (!legendButtonsGrid) return;
+      legendButtonsGrid.innerHTML = "";
+      const isAll = !state.activeArchetypeFilter;
+      btnLegendReset.className = isAll
+        ? "px-2 py-0.5 rounded bg-cyan-500/25 border border-cyan-400 text-xs font-mono text-cyan-100 cursor-pointer"
+        : "px-2 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-xs font-mono text-slate-300 hover:border-cyan-400 cursor-pointer";
+      for (const role of ARCHETYPE_ORDER) {
+        const meta = ARCHETYPE_META[role];
+        const cnt = countArchetypeItems(role);
+        const active = state.activeArchetypeFilter === role;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.archetype = role;
+        btn.title = meta.full;
+        btn.className = `px-2 py-1 rounded-lg border text-xs font-mono flex items-center gap-1.5 transition cursor-pointer ${
+          active
+            ? "bg-cyan-500/25 border-cyan-300 text-white shadow"
+            : (cnt > 0 ? "bg-slate-900/80 border-slate-800 text-slate-200 hover:border-cyan-400/60" : "bg-slate-950/60 border-slate-800/60 text-slate-500 hover:border-slate-600")
+        }`;
+        btn.innerHTML = `<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:${meta.hex}">${meta.svg}</svg><span class="truncate">${meta.label}</span><span class="ml-auto text-slate-400">${cnt}</span>`;
+        btn.addEventListener("click", () => toggleArchetypeFilter(role));
+        legendButtonsGrid.appendChild(btn);
+      }
+    }
+
+    function toggleArchetypeFilter(role) {
+      markUserActivity();
+      stopDbgAutoplay();
+      if (!role || state.activeArchetypeFilter === role) {
+        state.activeArchetypeFilter = "";
+        resetGlobalFocus();
+        renderSilhouetteLegend();
+        showToast("Mostrando todas las siluetas 3D");
+        return;
+      }
+      state.activeArchetypeFilter = role;
+      state.selectedFnId = -1;
+      state.selectedServiceId = "";
+      for (const s of sysData.services) s.localTeardownTarget = 0.0;
+
+      if (role === "macro-domain") {
+        state.isolatedSvcSet = null;
+        state.isolatedFnSet = null;
+        triggerFlyTo([0, 0, 0], 54.0);
+        showToast(`Silueta activa: macro-domain (${sysData.macros.length} dominios prismaticos)`);
+      } else if (role === "function") {
+        state.isolatedSvcSet = new Set(sysData.services.map((s) => s.id));
+        state.isolatedFnSet = new Set(sysData.functions.map((f) => f.index));
+        triggerFlyTo([0, 0, 0], 24.0);
+        showToast(`Silueta activa: function fn() (${sysData.functions.length} esferas internas)`);
+      } else {
+        const matched = sysData.services.filter((s) => s.archetype === role);
+        state.isolatedSvcSet = new Set(matched.map((s) => s.id));
+        state.isolatedFnSet = new Set(sysData.functions.filter((f) => state.isolatedSvcSet.has(f.serviceId)).map((f) => f.index));
+        if (!matched.length) {
+          showToast(`0 nodos [${role}] en ${state.mode.toUpperCase()} — cambia a TO-BE o AS-IS`);
+        } else {
+          const cx = matched.reduce((a, s) => a + s.pos[0], 0) / matched.length;
+          const cy = matched.reduce((a, s) => a + s.pos[1], 0) / matched.length;
+          const cz = matched.reduce((a, s) => a + s.pos[2], 0) / matched.length;
+          const spread = matched.reduce((mx, s) => Math.max(mx, Math.hypot(s.pos[0] - cx, s.pos[2] - cz)), 0);
+          triggerFlyTo([cx, cy, cz], matched.length === 1 ? 15.0 : Math.min(50.0, Math.max(22.0, spread * 1.75)));
+          showToast(`Silueta activa: ${role} (${matched.length} en escena)`);
+        }
+      }
+      renderSilhouetteLegend();
+      syncVisualBuffers();
+      renderFilteredList();
+      updateDetailPanel();
+    }
+    btnLegendReset.addEventListener("click", () => toggleArchetypeFilter(""));
+
+    function refreshFilterDropdownsAndHeader() {
+      const score = state.mode === "toBe" ? (ROOT_PAYLOAD.meta?.healthScoreToBe ?? 95) : (ROOT_PAYLOAD.meta?.healthScoreAsIs ?? 65);
+      sysTitle.textContent = `SYSTEM TEARDOWN 3D · ${String(ROOT_PAYLOAD.project || "REPO").toUpperCase()}`;
+      sysSubtitle.textContent = `${sysData.macros.length} macros · ${sysData.services.length} servicios/DBs · ${sysData.functions.length} funciones · Salud ${score}/100`;
+      btnModeToggle.textContent = state.mode === "toBe"
+        ? `[ ACTUAL (AS-IS) <-> MAQUETADO CORREGIDO (TO-BE) ] · TO-BE (${score}/100)`
+        : `[ ACTUAL (AS-IS) <-> MAQUETADO CORREGIDO (TO-BE) ] · AS-IS (${score}/100)`;
+      btnModeToggle.className = state.mode === "toBe"
+        ? "px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border border-emerald-400/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 transition cursor-pointer"
+        : "px-2.5 py-1 rounded-lg text-xs font-mono font-semibold border border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 transition cursor-pointer";
+
+      fMacro.innerHTML = `<option value="">Macro-Proceso: Todos (${sysData.macros.length})</option>`;
+      for (const m of sysData.macros) {
+        const o = document.createElement("option"); o.value = m.id; o.textContent = `${m.id}: ${m.name}`; fMacro.appendChild(o);
+      }
+      fService.innerHTML = `<option value="">Componente / DB: Todos (${sysData.services.length})</option>`;
+      for (const s of sysData.services) {
+        const o = document.createElement("option"); o.value = s.id; o.textContent = `${s.name} [${s.archetype}]`; fService.appendChild(o);
+      }
+
+      dbgTraceSelect.innerHTML = "";
+      const traces = sysData.traces || [];
+      traces.forEach((tr, idx) => {
+        const o = document.createElement("option"); o.value = String(idx); o.textContent = tr.name; dbgTraceSelect.appendChild(o);
+      });
+      renderSilhouetteLegend();
+    }
+
+    function getServiceStatus(svc) {
+      if (!svc) return "active";
+      if (svc.failed) return "failed";
+      if (svc.fallbackActive) return "fallback";
+      return "active";
+    }
+
+    function computeCausalChain(startFnIdx) {
+      const fnSet = new Set([startFnIdx]);
+      const qUp = [startFnIdx];
+      while (qUp.length) {
+        const c = qUp.shift();
+        for (const p of (sysData.functions[c]?.upstream || [])) if (!fnSet.has(p)) { fnSet.add(p); qUp.push(p); }
+      }
+      const qDn = [startFnIdx];
+      while (qDn.length) {
+        const c = qDn.shift();
+        for (const n of (sysData.functions[c]?.downstream || [])) if (!fnSet.has(n)) { fnSet.add(n); qDn.push(n); }
+      }
+      const svcSet = new Set([...fnSet].map((i) => sysData.functions[i].serviceId));
+      return { fnSet, svcSet };
+    }
+
+    function fnMatchesFilters(fn) {
+      const svc = svcMap[fn.serviceId];
+      const st = getServiceStatus(svc);
+      if (state.activeArchetypeFilter && state.activeArchetypeFilter !== "macro-domain" && state.activeArchetypeFilter !== "function") {
+        if (svc?.archetype !== state.activeArchetypeFilter) return false;
+      }
+      if (state.filters.macro && fn.macroId !== state.filters.macro) return false;
+      if (state.filters.service && fn.serviceId !== state.filters.service) return false;
+      if (state.filters.sublayer >= 0 && fn.sublayerIndex !== state.filters.sublayer) return false;
+      if (state.filters.type && fn.nodeType !== state.filters.type) return false;
+      if (state.filters.status && st !== state.filters.status) return false;
+      if (state.filters.query) {
+        const q = state.filters.query.toLowerCase();
+        const hay = `${fn.name} ${fn.notes} ${fn.signature} ${fn.file} ${svc?.name || ""} ${(fn.riskCodes || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }
+
+    let triggerFlyTo = () => {};
+    let triggerFlyToDist = () => {};
+    let syncVisualBuffers = () => {};
+    let rebuildEngineScene = () => {};
+
+    function applyCircuitBreakerState() {
+      for (const s of sysData.services) s.fallbackActive = false;
+      const openAlerts = [];
+      for (const s of sysData.services) {
+        if (s.failed && s.fallbackTo && svcMap[s.fallbackTo]) {
+          svcMap[s.fallbackTo].fallbackActive = true;
+          openAlerts.push(`${s.name} -> ${svcMap[s.fallbackTo].name}`);
+        }
+      }
+      if (openAlerts.length) {
+        cbAlertBanner.classList.remove("hidden");
+        cbAlertText.textContent = `CIRCUIT BREAKER ABIERTO: ${openAlerts[0]}`;
+      } else {
+        cbAlertBanner.classList.add("hidden");
+      }
+      for (const p of sysData.pipes) {
+        const su = svcMap[sysData.functions[p.u].serviceId], sv = svcMap[sysData.functions[p.v].serviceId];
+        if (p.isFallback) p.mode = (su.failed || sv.failed) ? 2.0 : -1.0;
+        else p.mode = (su.failed || sv.failed) ? 1.0 : 0.0;
+      }
+      syncVisualBuffers();
+      renderFilteredList();
+      updateDetailPanel();
+    }
+
+    function focusFunction(fnIdx, fly = true) {
+      const fn = sysData.functions[fnIdx];
+      if (!fn) return;
+      state.selectedFnId = fnIdx;
+      state.selectedServiceId = fn.serviceId;
+      for (const s of sysData.services) s.localTeardownTarget = s.id === fn.serviceId ? 1.0 : 0.0;
+      const chain = computeCausalChain(fnIdx);
+      state.isolatedFnSet = chain.fnSet;
+      state.isolatedSvcSet = chain.svcSet;
+      if (fly) triggerFlyTo(fn.worldPos, 7.2);
+      syncVisualBuffers();
+      updateDetailPanel();
+      renderFilteredList();
+    }
+
+    function focusService(svcId, fly = true) {
+      const svc = svcMap[svcId];
+      if (!svc) return;
+      state.selectedFnId = -1;
+      state.selectedServiceId = svcId;
+      for (const s of sysData.services) s.localTeardownTarget = s.id === svcId ? 1.0 : 0.0;
+      const fns = sysData.functions.filter((f) => f.serviceId === svcId);
+      const fnSet = new Set(), svcSet = new Set([svcId]);
+      for (const f of fns) {
+        fnSet.add(f.index);
+        (f.upstream || []).forEach((u) => { fnSet.add(u); svcSet.add(sysData.functions[u].serviceId); });
+        (f.downstream || []).forEach((d) => { fnSet.add(d); svcSet.add(sysData.functions[d].serviceId); });
+      }
+      if (svc.failed && svc.fallbackTo && svcMap[svc.fallbackTo]) {
+        svcSet.add(svc.fallbackTo);
+        sysData.functions.filter((x) => x.serviceId === svc.fallbackTo).forEach((x) => fnSet.add(x.index));
+      }
+      state.isolatedFnSet = fnSet;
+      state.isolatedSvcSet = svcSet;
+      if (fly) triggerFlyTo(svc.pos, 14.5);
+      syncVisualBuffers();
+      updateDetailPanel();
+    }
+
+    function resetGlobalFocus() {
+      state.activeArchetypeFilter = "";
+      state.selectedFnId = -1;
+      state.selectedServiceId = "";
+      state.isolatedFnSet = null;
+      state.isolatedSvcSet = null;
+      for (const s of sysData.services) s.localTeardownTarget = 0.0;
+      triggerFlyTo([0, 0, 0], 52.3);
+      renderSilhouetteLegend();
+      syncVisualBuffers();
+      updateDetailPanel();
+      renderFilteredList();
+    }
+
+    function renderFilteredList() {
+      filteredList.innerHTML = "";
+      const hits = sysData.functions.filter(fnMatchesFilters);
+      if (!hits.length) { filteredList.appendChild(makeEl("div", "text-slate-400 p-2", "Sin coincidencias.")); return; }
+      for (const fn of hits.slice(0, 60)) {
+        const svc = svcMap[fn.serviceId], st = getServiceStatus(svc), isSel = fn.index === state.selectedFnId;
+        const card = document.createElement("button"); card.type = "button";
+        card.className = `w-full text-left p-2 rounded-lg border transition cursor-pointer space-y-0.5 ${isSel ? "bg-cyan-500/20 border-cyan-400" : "bg-slate-900/75 border-slate-800 hover:border-cyan-400/50"}`;
+        const row = makeEl("div", "flex items-center justify-between gap-1.5");
+        row.appendChild(makeEl("span", "font-mono font-semibold text-slate-100 truncate", `${fn.name}()`));
+        const hasRisk = fn.riskLevel === "critical" || fn.riskLevel === "high" || fn.spof;
+        const badgeCls = st === "failed" || fn.riskLevel === "critical" || fn.riskLevel === "high"
+          ? "bg-[#ec4899]/25 text-pink-200 border-[#ec4899]/60"
+          : (st === "fallback" || fn.spof ? "bg-amber-500/25 text-amber-200 border-amber-500/60" : "bg-cyan-500/15 text-cyan-200 border-cyan-500/35");
+        row.appendChild(makeEl("span", `px-1.5 py-0.5 rounded font-mono text-xs border shrink-0 ${badgeCls}`, hasRisk ? (fn.spof ? "SPOF" : fn.riskLevel.toUpperCase()) : `${fn.latencyMs}ms`));
+        card.appendChild(row);
+        card.appendChild(makeEl("div", "text-slate-400 font-mono truncate", `${svc?.name || ""} · ${fn.sublayerName}`));
+        card.addEventListener("click", () => { markUserActivity(); focusFunction(fn.index, true); });
+        filteredList.appendChild(card);
+      }
+    }
+
+    function updateDetailPanel() {
+      const fn = state.selectedFnId >= 0 ? sysData.functions[state.selectedFnId] : null;
+      const svc = fn ? svcMap[fn.serviceId] : (state.selectedServiceId ? svcMap[state.selectedServiceId] : null);
+      const score = state.mode === "toBe" ? (ROOT_PAYLOAD.meta?.healthScoreToBe ?? 95) : (ROOT_PAYLOAD.meta?.healthScoreAsIs ?? 65);
+      if (!svc) {
+        detKindBadge.textContent = state.activeArchetypeFilter
+          ? `ROL: ${state.activeArchetypeFilter}`
+          : (state.mode === "toBe" ? "TO-BE BLINDADO" : "AS-IS ACTUAL");
+        detStateBadge.textContent = state.viewMode === "xray" ? "RAYOS X RIESGOS" : "FLUJO EN VIVO";
+        detStateBadge.className = "text-xs font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/35";
+        detTitle.textContent = `Panoramica · ${ROOT_PAYLOAD.project}`;
+        detPath.textContent = `${sysData.macros.length} Macros · ${sysData.services.length} Servicios · ${sysData.functions.length} Funciones`;
+        detMetricsPill.textContent = `Salud ${score}/100`;
+        detSigBox.classList.add("hidden");
+        detFallbackBox.classList.add("hidden");
+        detNotes.textContent = state.viewMode === "xray"
+          ? "Vista Rayos X activa: nodos criticos/altos brillan en magenta (#ec4899) y SPOFs en ambar (#f59e0b)."
+          : "Alterna [ ACTUAL (AS-IS) <-> MAQUETADO CORREGIDO (TO-BE) ] para ver los nuevos controles de resiliencia en 3D.";
+        detRisksBox.innerHTML = "";
+        for (const f of (ROOT_PAYLOAD.findings || []).slice(0, 5)) {
+          const c = makeEl("div", "p-2 rounded bg-red-950/30 border border-red-500/40 text-red-100");
+          c.appendChild(makeEl("div", "font-mono font-semibold", `${f.rule} · ${f.severity} (${f.file}:${f.line})`));
+          c.appendChild(makeEl("div", "text-slate-300", f.message));
+          detRisksBox.appendChild(c);
+        }
+        detChainBox.innerHTML = "";
+        btnOpenFn3D.classList.add("hidden");
+        return;
+      }
+
+      const st = getServiceStatus(svc);
+      detStateBadge.textContent = st === "failed" ? "FALLO · CB ABIERTO" : (st === "fallback" ? "FALLBACK ACTIVO" : (fn?.spof ? "SPOF" : "ACTIVO"));
+      detStateBadge.className = st === "failed" || fn?.riskLevel === "critical" || fn?.riskLevel === "high"
+        ? "text-xs font-mono px-1.5 py-0.5 rounded bg-[#ec4899]/25 text-pink-200 border border-[#ec4899]/60"
+        : (st === "fallback" || fn?.spof ? "text-xs font-mono px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-500/60" : "text-xs font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35");
+
+      detRisksBox.innerHTML = "";
+      if (fn) {
+        detKindBadge.textContent = `${svc.archetype} · ${fn.sublayerName}`;
+        detTitle.textContent = `${fn.name}()`;
+        detPath.textContent = `${fn.file} · ${svc.name} · grado=${fn.degree || 1} · comp=${fn.complexity || 1}`;
+        detMetricsPill.textContent = st === "failed" ? "TIMEOUT" : `${fn.latencyMs}ms · ${fn.errorRate}%err`;
+        detSigBox.textContent = `Firma: ${fn.signature}`; detSigBox.classList.remove("hidden");
+        detNotes.textContent = fn.notes;
+        detFallbackBox.textContent = `Fallback: ${fn.fallbackRule}`; detFallbackBox.classList.remove("hidden");
+        btnOpenFn3D.classList.remove("hidden");
+        if (fn.riskCodes?.length || fn.spof) {
+          detRisksBox.appendChild(makeEl("div", "p-2 rounded bg-amber-950/35 border border-amber-500/45 text-amber-100 font-mono", `Riesgos detectados: ${(fn.riskCodes || ["RES-SPOF"]).join(", ")}`));
+        }
+        detChainBox.innerHTML = "";
+        const addCh = (lbl, ids) => {
+          if (!ids?.length) return;
+          detChainBox.appendChild(makeEl("div", "font-mono text-slate-400", lbl));
+          const row = makeEl("div", "flex flex-wrap gap-1");
+          for (const id of ids.slice(0, 8)) {
+            const tf = sysData.functions[id]; if (!tf) continue;
+            const b = makeEl("button", "px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-cyan-400 text-slate-200 font-mono cursor-pointer", `${tf.name}()`);
+            b.type = "button"; b.addEventListener("click", () => { markUserActivity(); focusFunction(tf.index, true); });
+            row.appendChild(b);
+          }
+          detChainBox.appendChild(row);
+        };
+        addCh("Upstream:", fn.upstream); addCh("Downstream:", fn.downstream);
+      } else {
+        detKindBadge.textContent = `${svc.archetype} · ${svc.kind}`;
+        detTitle.textContent = svc.name;
+        detPath.textContent = `${macroMap[svc.macroId]?.name || ""} · 4 Subcapas`;
+        detMetricsPill.textContent = st === "failed" ? "CAIDO" : "Saludable";
+        detSigBox.classList.add("hidden");
+        detNotes.textContent = svc.notes;
+        detFallbackBox.textContent = `Contingencia -> ${svcMap[svc.fallbackTo]?.name || "N/A"}`; detFallbackBox.classList.remove("hidden");
+        btnOpenFn3D.classList.add("hidden");
+        detChainBox.innerHTML = "";
+        const row = makeEl("div", "flex flex-wrap gap-1");
+        for (const f of sysData.functions.filter((x) => x.serviceId === svc.id)) {
+          const b = makeEl("button", "px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-cyan-400 text-slate-200 font-mono cursor-pointer", `${f.name}()`);
+          b.type = "button"; b.addEventListener("click", () => { markUserActivity(); focusFunction(f.index, true); });
+          row.appendChild(b);
+        }
+        detChainBox.appendChild(row);
+      }
+    }
+
+    // Step-by-Step Debugger logic
+    function applyDebugStep(stepIdx) {
+      const traces = sysData.traces || [];
+      const tr = traces[state.dbgTraceIdx];
+      if (!tr || !tr.steps?.length) {
+        dbgStepCounter.textContent = "Paso 0 / 0 · 0 ms";
+        dbgPayloadBar.textContent = "Sin trazas disponibles en este snapshot.";
+        return;
+      }
+      if (stepIdx < 0 || stepIdx >= tr.steps.length) {
+        state.dbgStepIdx = -1;
+        dbgStepCounter.textContent = `Paso 0 / ${tr.steps.length} · 0 ms`;
+        dbgPayloadBar.textContent = "Depurador reiniciado. Pulsa Siguiente o Play.";
+        resetGlobalFocus();
+        return;
+      }
+      state.dbgStepIdx = stepIdx;
+      const step = tr.steps[stepIdx];
+      const accum = tr.steps.slice(0, stepIdx + 1).reduce((a, x) => a + Number(x.latencyMs || 5), 0);
+      const fn = sysData.functions[step.fnIndex];
+      dbgStepCounter.textContent = `Paso ${stepIdx + 1} / ${tr.steps.length} · ${fn?.name || "fn"}() · Acum: ${accum} ms`;
+      dbgPayloadBar.textContent = `Payload JSON: ${step.payload}`;
+      if (fn) focusFunction(fn.index, true);
+    }
+
+    function stopDbgAutoplay() {
+      state.dbgPlaying = false;
+      clearInterval(state.dbgTimer);
+      iconDbgPlay.innerHTML = `<polygon points="6 4 20 12 6 20 6 4" />`;
+    }
+
+    btnDbgNext.addEventListener("click", () => {
+      markUserActivity();
+      const len = (sysData.traces?.[state.dbgTraceIdx]?.steps || []).length;
+      if (!len) return;
+      applyDebugStep((state.dbgStepIdx + 1) % len);
+    });
+    btnDbgPrev.addEventListener("click", () => {
+      markUserActivity();
+      const len = (sysData.traces?.[state.dbgTraceIdx]?.steps || []).length;
+      if (!len) return;
+      applyDebugStep(state.dbgStepIdx <= 0 ? len - 1 : state.dbgStepIdx - 1);
+    });
+    btnDbgReset.addEventListener("click", () => { markUserActivity(); stopDbgAutoplay(); applyDebugStep(-1); });
+    btnDbgPlay.addEventListener("click", () => {
+      markUserActivity();
+      if (state.dbgPlaying) { stopDbgAutoplay(); return; }
+      const len = (sysData.traces?.[state.dbgTraceIdx]?.steps || []).length;
+      if (!len) return;
+      state.dbgPlaying = true;
+      iconDbgPlay.innerHTML = `<rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" />`;
+      applyDebugStep(state.dbgStepIdx < 0 ? 0 : state.dbgStepIdx);
+      state.dbgTimer = setInterval(() => {
+        const curLen = (sysData.traces?.[state.dbgTraceIdx]?.steps || []).length;
+        if (!curLen) { stopDbgAutoplay(); return; }
+        applyDebugStep((state.dbgStepIdx + 1) % curLen);
+      }, 1900);
+    });
+    dbgTraceSelect.addEventListener("change", () => {
+      markUserActivity(); stopDbgAutoplay();
+      state.dbgTraceIdx = Number(dbgTraceSelect.value) || 0;
+      applyDebugStep(0);
+    });
+
+    // Modal Visor 3D de Funcion Individual
+    let fnModalRaf = 0;
+    function buildSingleFunctionHtml(fn) {
+      const stepsJson = JSON.stringify(fn.internalSteps || []);
+      return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8" /><title>${fn.name}() — Inspector 3D</title><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0b0d13;color:#e2e8f0;font-family:system-ui,sans-serif;font-size:13px;}canvas{position:fixed;inset:0;width:100%;height:100%;}.panel{position:fixed;top:16px;left:16px;max-width:340px;padding:12px 14px;border-radius:12px;background:rgba(11,13,19,0.88);border:1px solid rgba(6,182,212,0.4);}</style></head><body><canvas id="c"></canvas><div class="panel"><div style="font-family:monospace;color:#06b6d4;font-size:12px">${fn.file}</div><div style="font-size:15px;font-weight:700;margin:4px 0">${fn.name}()</div><div style="font-family:monospace;font-size:12px;color:#a855f7">${fn.signature}</div><p style="font-size:12px;color:#cbd5e1;margin-top:8px">${fn.notes}</p><div style="font-size:12px;color:#f59e0b;margin-top:6px">Fallback: ${fn.fallbackRule}</div></div><script>const c=document.getElementById("c"),ctx=c.getContext("2d"),steps=${stepsJson};function resize(){c.width=innerWidth;c.height=innerHeight;}resize();addEventListener("resize",resize);let ang=0;function draw(now){requestAnimationFrame(draw);ang+=0.008;ctx.fillStyle="#0b0d13";ctx.fillRect(0,0,c.width,c.height);const cx=c.width*0.56,cy=c.height*0.5,pts=steps.map((s,i)=>{const x3=Math.sin(ang+i*0.6)*80,y3=(i-(steps.length-1)*0.5)*76,z3=Math.cos(ang+i*0.6)*80,sc=420/(420+z3);return{x:cx+x3*sc,y:cy+y3*sc,s,sc};});for(let i=0;i<pts.length-1;i++){ctx.strokeStyle=pts[i].s.color;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(pts[i].x,pts[i].y);ctx.lineTo(pts[i+1].x,pts[i+1].y);ctx.stroke();const t=(now*0.0009+i*0.2)%1;ctx.fillStyle="#f8fafc";ctx.beginPath();ctx.arc(pts[i].x+(pts[i+1].x-pts[i].x)*t,pts[i].y+(pts[i+1].y-pts[i].y)*t,4,0,Math.PI*2);ctx.fill();}pts.forEach((p)=>{ctx.fillStyle=p.s.color;ctx.beginPath();ctx.arc(p.x,p.y,11*p.sc,0,Math.PI*2);ctx.fill();ctx.fillStyle="#f8fafc";ctx.font="600 12px monospace";ctx.fillText(p.s.title,p.x+16,p.y+4);});}requestAnimationFrame(draw);<\/script></body></html>`;
+    }
+
+    function openSingleFunctionInspector(fnIdx) {
+      const fn = sysData.functions[fnIdx];
+      if (!fn) return;
+      fnModalTitle.textContent = `${fn.name}() — ${fn.signature}`;
+      fnModalSub.textContent = `${fn.file} · ${svcMap[fn.serviceId]?.name || ""} · ${fn.sublayerName}`;
+      fnModalSteps.innerHTML = "";
+      fnModalSteps.appendChild(makeEl("div", "p-2.5 rounded-lg bg-slate-900/90 border border-cyan-500/35 text-slate-200", fn.notes));
+      fnModalSteps.appendChild(makeEl("div", "p-2.5 rounded-lg bg-amber-950/35 border border-amber-500/45 text-amber-100 font-mono", `Fallback: ${fn.fallbackRule}`));
+      for (const st of (fn.internalSteps || [])) {
+        const card = makeEl("div", "p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1");
+        const hdr = makeEl("div", "flex items-center justify-between font-mono font-semibold");
+        const tl = makeEl("span", "text-slate-100", st.title); tl.style.color = st.color;
+        hdr.appendChild(tl); hdr.appendChild(makeEl("span", "text-slate-400", `${st.ms}ms`));
+        card.appendChild(hdr); card.appendChild(makeEl("div", "text-slate-300 font-mono", st.detail));
+        fnModalSteps.appendChild(card);
+      }
+      btnDownloadFnHtml.onclick = () => {
+        const blob = new Blob([buildSingleFunctionHtml(fn)], { type: "text/html" });
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `fn_${fn.name}_3d.html`; a.click(); URL.revokeObjectURL(a.href);
+        showToast(`Descargado fn_${fn.name}_3d.html`);
+      };
+      fnModal.classList.remove("hidden"); cancelAnimationFrame(fnModalRaf);
+      const ctx = fnCanvas.getContext("2d"); let angle = 0.4;
+      function drawMini(now) {
+        if (fnModal.classList.contains("hidden")) return;
+        fnModalRaf = requestAnimationFrame(drawMini);
+        const w = fnCanvas.clientWidth || 520, h = fnCanvas.clientHeight || 360;
+        if (fnCanvas.width !== w || fnCanvas.height !== h) { fnCanvas.width = w; fnCanvas.height = h; }
+        angle += 0.008; ctx.fillStyle = "#0b0d13"; ctx.fillRect(0, 0, w, h);
+        const cx = w * 0.42, cy = h * 0.5, stList = fn.internalSteps || [];
+        const pts = stList.map((st, idx) => {
+          const x3 = Math.sin(angle + idx * 0.65) * 65, y3 = (idx - (stList.length - 1) * 0.5) * 58, z3 = Math.cos(angle + idx * 0.65) * 65, sc = 380 / (380 + z3);
+          return { x: cx + x3 * sc, y: cy + y3 * sc, st, sc };
+        });
+        for (let i = 0; i < pts.length - 1; i++) {
+          ctx.strokeStyle = pts[i].st.color; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[i + 1].x, pts[i + 1].y); ctx.stroke();
+          const p = (now * 0.001 + i * 0.23) % 1; ctx.fillStyle = "#f8fafc"; ctx.beginPath();
+          ctx.arc(pts[i].x + (pts[i + 1].x - pts[i].x) * p, pts[i].y + (pts[i + 1].y - pts[i].y) * p, 4, 0, Math.PI * 2); ctx.fill();
+        }
+        for (const p of pts) {
+          ctx.fillStyle = p.st.color; ctx.beginPath(); ctx.arc(p.x, p.y, 10 * p.sc, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#e2e8f0"; ctx.font = "600 12px monospace"; ctx.fillText(p.st.title, p.x + 15, p.y + 4);
+        }
+      }
+      fnModalRaf = requestAnimationFrame(drawMini);
+    }
+
+    btnOpenFn3D.addEventListener("click", () => { if (state.selectedFnId >= 0) openSingleFunctionInspector(state.selectedFnId); });
+    btnCloseFnModal.addEventListener("click", () => { fnModal.classList.add("hidden"); cancelAnimationFrame(fnModalRaf); });
+    fnModal.addEventListener("click", (e) => { if (e.target === fnModal) { fnModal.classList.add("hidden"); cancelAnimationFrame(fnModalRaf); } });
+
+    function markUserActivity() { state.lastInputAt = performance.now(); if (state.autoTourActive) state.autoTourActive = false; }
+    function updateAutoTourHud(now) {
+      if (!state.autoTourEnabled) { autoTourDot.className = "w-2 h-2 rounded-full bg-slate-500"; autoTourLabel.textContent = "AUTO-TOUR: OFF"; return; }
+      if (state.autoTourActive) { autoTourDot.className = "w-2 h-2 rounded-full bg-[#ec4899] pulse-live"; autoTourLabel.textContent = "AUTO-TOUR: ACTIVO"; }
+      else { autoTourDot.className = "w-2 h-2 rounded-full bg-cyan-400"; autoTourLabel.textContent = `AUTO-TOUR: ${Math.max(0, Math.ceil((AUTO_TOUR_DELAY_MS - (now - state.lastInputAt)) / 1000))}s`; }
+    }
+    function updateTeardownControls(val) {
+      state.globalTeardownTarget = val; const pct = Math.round(val * 100);
+      sliderTeardown.value = String(pct); valTeardown.textContent = `${pct}%`;
+      btnDisassembleAll.textContent = pct > 50 ? `[ ENSAMBLAR TODO (${pct}%) ]` : `[ DESARMAR TODO (${pct}%) ]`;
+    }
+
+    // Cambio en vivo AS-IS <-> TO-BE y FLUJO EN VIVO <-> RAYOS X
+    btnModeToggle.addEventListener("click", () => {
+      markUserActivity(); stopDbgAutoplay();
+      state.mode = state.mode === "asIs" ? "toBe" : "asIs";
+      state.activeArchetypeFilter = ""; state.selectedFnId = -1; state.selectedServiceId = ""; state.isolatedFnSet = null; state.isolatedSvcSet = null; state.dbgStepIdx = -1;
+      indexActiveSnapshot();
+      refreshFilterDropdownsAndHeader();
+      rebuildEngineScene();
+      applyCircuitBreakerState();
+      showToast(state.mode === "toBe" ? "Vista MAQUETADO CORREGIDO (TO-BE) activada" : "Vista ACTUAL (AS-IS) activada");
+    });
+
+    btnViewFlow.addEventListener("click", () => {
+      markUserActivity(); state.viewMode = "flow";
+      btnViewFlow.className = "px-2 py-0.5 rounded bg-cyan-500/25 text-cyan-100 cursor-pointer";
+      btnViewXray.className = "px-2 py-0.5 rounded text-slate-300 hover:text-pink-200 cursor-pointer";
+      syncVisualBuffers(); updateDetailPanel();
+    });
+
+    btnViewXray.addEventListener("click", () => {
+      markUserActivity(); state.viewMode = "xray";
+      btnViewXray.className = "px-2 py-0.5 rounded bg-[#ec4899]/25 text-pink-100 cursor-pointer";
+      btnViewFlow.className = "px-2 py-0.5 rounded text-slate-300 hover:text-cyan-200 cursor-pointer";
+      syncVisualBuffers(); updateDetailPanel();
+      showToast("Rayos X de Riesgos activos: criticos (#ec4899) y SPOFs (#f59e0b)");
+    });
+
+    btnDisassembleAll.addEventListener("click", () => { markUserActivity(); updateTeardownControls(state.globalTeardownTarget > 0.5 ? 0.0 : 1.0); });
+    sliderTeardown.addEventListener("input", () => { markUserActivity(); updateTeardownControls(Number(sliderTeardown.value) / 100); });
+    btnResetView.addEventListener("click", () => { markUserActivity(); stopDbgAutoplay(); resetGlobalFocus(); });
+    btnToggleFilters.addEventListener("click", () => filtersDrawer.classList.toggle("hidden"));
+    btnToggleDetail.addEventListener("click", () => detailDrawer.classList.toggle("hidden"));
+
+    // Paneles plegables (quedan solo con su cabecera) y "maximizar lienzo" para dejar la escena 3D casi libre
+    const COLLAPSIBLE_PANELS = ["filtersDrawer", "detailDrawer", "silhouetteLegend", "dbgPanel"];
+    function setPanelCollapsed(id, collapsed) {
+      const el = document.getElementById(id); if (!el) return;
+      el.classList.toggle("is-collapsed", collapsed);
+      const b = el.querySelector(`[data-collapse="${id}"]`); if (b) b.setAttribute("aria-expanded", String(!collapsed));
+    }
+    const btnMaximizeCanvas = document.getElementById("btnMaximizeCanvas");
+    const maximizeLabel = document.getElementById("maximizeLabel");
+    const allPanelsCollapsed = () => COLLAPSIBLE_PANELS.every((id) => document.getElementById(id)?.classList.contains("is-collapsed"));
+    function refreshMaximizeLabel() {
+      const all = allPanelsCollapsed();
+      maximizeLabel.textContent = all ? "MOSTRAR PANELES" : "MAXIMIZAR LIENZO";
+      btnMaximizeCanvas.setAttribute("aria-pressed", String(all));
+    }
+    document.querySelectorAll("[data-collapse]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-collapse"), el = document.getElementById(id);
+        setPanelCollapsed(id, !el.classList.contains("is-collapsed")); refreshMaximizeLabel();
+      });
+    });
+    btnMaximizeCanvas.addEventListener("click", () => {
+      const all = allPanelsCollapsed();
+      COLLAPSIBLE_PANELS.forEach((id) => setPanelCollapsed(id, !all)); refreshMaximizeLabel();
+    });
+    btnAutoTour.addEventListener("click", () => {
+      state.lastInputAt = performance.now();
+      if (!state.autoTourEnabled) { state.autoTourEnabled = true; state.autoTourActive = true; state.lastTourSwitchAt = 0; }
+      else state.autoTourActive = !state.autoTourActive;
+    });
+    btnSimFault.addEventListener("click", () => {
+      markUserActivity();
+      const targetSvcId = state.selectedServiceId || sysData.services[sysData.services.length - 1]?.id;
+      const svc = svcMap[targetSvcId]; if (!svc) return;
+      svc.failed = true; focusService(svc.id, true); applyCircuitBreakerState();
+      showToast(`Fallo simulado en ${svc.name} — Fallback en #f59e0b`);
+    });
+    btnRepairNode.addEventListener("click", () => {
+      markUserActivity();
+      if (state.selectedServiceId && svcMap[state.selectedServiceId]) svcMap[state.selectedServiceId].failed = false;
+      else for (const s of sysData.services) s.failed = false;
+      applyCircuitBreakerState(); showToast("Nodo reparado — Trafico restaurado");
+    });
+
+    function onFilterControlChanged() {
+      markUserActivity();
+      state.filters.macro = fMacro.value; state.filters.service = fService.value;
+      state.filters.sublayer = Number(fSublayer.value); state.filters.type = fType.value; state.filters.status = fStatus.value;
+      renderFilteredList();
+      const matched = sysData.functions.filter(fnMatchesFilters);
+      if (state.filters.service) focusService(state.filters.service, true);
+      else if (state.filters.macro && state.filters.sublayer < 0 && !state.filters.type && !state.filters.status) {
+        const m = macroMap[state.filters.macro];
+        state.isolatedFnSet = new Set(sysData.functions.filter((f) => f.macroId === m.id).map((f) => f.index));
+        state.isolatedSvcSet = new Set(sysData.services.filter((s) => s.macroId === m.id).map((s) => s.id));
+        triggerFlyTo(m.pos, 26.0); syncVisualBuffers();
+      } else if (matched.length && (state.filters.sublayer >= 0 || state.filters.type || state.filters.status)) {
+        focusFunction(matched[0].index, true);
+      } else resetGlobalFocus();
+    }
+    for (const sel of [fMacro, fService, fSublayer, fType, fStatus]) sel.addEventListener("change", onFilterControlChanged);
+
+    searchInput.addEventListener("input", () => {
+      markUserActivity(); const q = searchInput.value.trim(); state.filters.query = q; renderFilteredList();
+      if (!q) { searchDropdown.classList.add("hidden"); searchDropdown.innerHTML = ""; return; }
+      const hits = sysData.functions.filter(fnMatchesFilters).slice(0, 14);
+      searchDropdown.innerHTML = "";
+      if (!hits.length) searchDropdown.appendChild(makeEl("div", "px-3 py-2 text-xs text-slate-400", "Sin coincidencias"));
+      for (const h of hits) {
+        const item = makeEl("button", "w-full text-left px-3 py-1.5 text-xs hover:bg-cyan-500/20 flex items-center justify-between gap-2 cursor-pointer");
+        item.type = "button"; item.appendChild(makeEl("span", "font-mono text-slate-100 truncate", `${h.name}()`));
+        item.appendChild(makeEl("span", "font-mono text-cyan-300 shrink-0", svcMap[h.serviceId]?.name.split(" ")[0] || ""));
+        item.addEventListener("click", () => { searchInput.value = h.name; searchDropdown.classList.add("hidden"); focusFunction(h.index, true); });
+        searchDropdown.appendChild(item);
+      }
+      searchDropdown.classList.remove("hidden");
+    });
+    document.addEventListener("click", (e) => { if (!searchDropdown.contains(e.target) && e.target !== searchInput) searchDropdown.classList.add("hidden"); });
+    document.querySelectorAll(".lod-jump").forEach((b) => b.addEventListener("click", () => {
+      markUserActivity(); const dist = Number(b.dataset.lodDist);
+      if (dist < 10 && state.selectedFnId < 0 && sysData.functions.length) focusFunction(0, false);
+      triggerFlyToDist(dist);
+    }));
+    window.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - state.lastPointerX, e.clientY - state.lastPointerY) > 2) markUserActivity(); state.lastPointerX = e.clientX; state.lastPointerY = e.clientY; });
+    window.addEventListener("pointerdown", () => markUserActivity());
+    window.addEventListener("wheel", () => markUserActivity(), { passive: true });
+    window.addEventListener("touchstart", () => markUserActivity(), { passive: true });
+    window.addEventListener("keydown", (e) => {
+      markUserActivity();
+      if (e.key === "/" && document.activeElement !== searchInput && fnModal.classList.contains("hidden")) { e.preventDefault(); searchInput.focus(); }
+      else if (e.key === "Escape") { if (!fnModal.classList.contains("hidden")) { fnModal.classList.add("hidden"); cancelAnimationFrame(fnModalRaf); } else resetGlobalFocus(); }
+    });
+
+    function mergeGeoParts(parts) {
+      const pos = [], nrm = [], idx = [];
+      let vBase = 0;
+      for (const p of parts) {
+        pos.push(...p.pos); nrm.push(...p.nrm);
+        for (const id of p.idx) idx.push(vBase + id);
+        vBase += p.pos.length / 3;
+      }
+      return { positions: new Float32Array(pos), normals: new Float32Array(nrm), indices: new Uint16Array(idx) };
+    }
+
+    // macro-domain: Carcasa envolvente prismatica octogonal biselada translucida
+    function makePrismaticMacroShellGeo(rx, ry, rz) {
+      const pos = [], nrm = [], idx = [], sides = 8;
+      const rings = [[-1.0, 0.62], [-0.58, 1.0], [0.58, 1.0], [1.0, 0.62]];
+      for (const [yf, rf] of rings) {
+        for (let s = 0; s <= sides; s++) {
+          const a = (s / sides) * Math.PI * 2 + Math.PI / 8, cx = Math.cos(a), cz = Math.sin(a);
+          const px = cx * rx * rf, py = yf * ry, pz = cz * rz * rf;
+          pos.push(px, py, pz);
+          const ny = Math.abs(yf) > 0.8 ? Math.sign(yf) * 0.55 : 0.08 * yf;
+          const l = Math.hypot(cx, ny, cz) || 1;
+          nrm.push(cx / l, ny / l, cz / l);
+        }
+      }
+      const stride = sides + 1;
+      for (let r = 0; r < rings.length - 1; r++) {
+        for (let s = 0; s < sides; s++) {
+          const a = r * stride + s, b = a + 1, c = a + stride, d = c + 1;
+          idx.push(a, c, b, b, c, d);
+        }
+      }
+      // Tapas superior e inferior prismaticas
+      const botC = pos.length / 3; pos.push(0, -ry, 0); nrm.push(0, -1, 0);
+      const topC = pos.length / 3; pos.push(0, ry, 0); nrm.push(0, 1, 0);
+      const topRing = (rings.length - 1) * stride;
+      for (let s = 0; s < sides; s++) {
+        idx.push(botC, s + 1, s);
+        idx.push(topC, topRing + s, topRing + s + 1);
+      }
+      return { positions: new Float32Array(pos), normals: new Float32Array(nrm), indices: new Uint16Array(idx) };
+    }
+
+    function buildCylPart(rTop, rBot, h, segs, ox = 0, oy = 0, oz = 0, horizX = false) {
+      const pos = [], nrm = [], idx = [], hh = h * 0.5;
+      const put = (x, y, z, nx, ny, nz) => {
+        if (horizX) { pos.push(ox + y, oy - x, oz + z); nrm.push(ny, -nx, nz); }
+        else { pos.push(ox + x, oy + y, oz + z); nrm.push(nx, ny, nz); }
+      };
+      for (let ring = 0; ring <= 1; ring++) {
+        const y = ring === 0 ? -hh : hh, r = ring === 0 ? rBot : rTop;
+        for (let s = 0; s <= segs; s++) {
+          const a = (s / segs) * Math.PI * 2, cx = Math.cos(a), cz = Math.sin(a);
+          put(cx * r, y, cz * r, cx, 0, cz);
+        }
+      }
+      for (let s = 0; s < segs; s++) {
+        const a = s, b = s + 1, c = segs + 1 + s, d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+      const cBot = pos.length / 3; put(0, -hh, 0, 0, -1, 0);
+      for (let s = 0; s <= segs; s++) { const a = (s / segs) * Math.PI * 2; put(Math.cos(a) * rBot, -hh, Math.sin(a) * rBot, 0, -1, 0); }
+      for (let s = 0; s < segs; s++) idx.push(cBot, cBot + 1 + s + 1, cBot + 1 + s);
+      const cTop = pos.length / 3; put(0, hh, 0, 0, 1, 0);
+      for (let s = 0; s <= segs; s++) { const a = (s / segs) * Math.PI * 2; put(Math.cos(a) * rTop, hh, Math.sin(a) * rTop, 0, 1, 0); }
+      for (let s = 0; s < segs; s++) idx.push(cTop, cTop + 1 + s, cTop + 1 + s + 1);
+      return { pos, nrm, idx };
+    }
+
+    // microservice: Bloque modular biselado (chamfered octagonal prism)
+    function makeBeveledBlockPart(w = 4.4, h = 4.2, d = 4.4, bev = 0.42, oy = 0) {
+      const pos = [], nrm = [], idx = [], hw = w * 0.5, hh = h * 0.5, hd = d * 0.5, b = Math.min(bev, hw * 0.4, hd * 0.4);
+      const prof = [
+        [-hw + b, hd], [hw - b, hd], [hw, hd - b], [hw, -hd + b],
+        [hw - b, -hd], [-hw + b, -hd], [-hw, -hd + b], [-hw, hd - b], [-hw + b, hd],
+      ];
+      const by = Math.min(b * 0.55, hh * 0.38);
+      const yBands = [[-hh, 0.92], [-hh + by, 1.0], [hh - by, 1.0], [hh, 0.92]];
+      for (const [yv, sc] of yBands) {
+        for (const [px, pz] of prof) {
+          pos.push(px * sc, oy + yv, pz * sc);
+          const l = Math.hypot(px, yv * 0.35, pz) || 1;
+          nrm.push(px / l, (yv * 0.35) / l, pz / l);
+        }
+      }
+      const stride = prof.length;
+      for (let r = 0; r < 3; r++) {
+        for (let s = 0; s < 8; s++) {
+          const a = r * stride + s, b1 = a + 1, c = a + stride, d1 = c + 1;
+          idx.push(a, b1, c, b1, d1, c);
+        }
+      }
+      const cTop = pos.length / 3; pos.push(0, oy + hh, 0); nrm.push(0, 1, 0);
+      const topR = 3 * stride;
+      for (let s = 0; s < 8; s++) idx.push(cTop, topR + s, topR + s + 1);
+      const cBot = pos.length / 3; pos.push(0, oy - hh, 0); nrm.push(0, -1, 0);
+      for (let s = 0; s < 8; s++) idx.push(cBot, s + 1, s);
+      return { pos, nrm, idx };
+    }
+
+    function makeOctahedronPart(r = 2.35, oy = 0) {
+      const pos = [], nrm = [], idx = [];
+      const T = [0, oy + r * 1.12, 0], B = [0, oy - r * 1.12, 0];
+      const ring = [[r, oy, 0], [0, oy, -r], [-r, oy, 0], [0, oy, r]];
+      const addTri = (a, b, c) => {
+        const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+        const base = pos.length / 3;
+        pos.push(...a, ...b, ...c); nrm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+        idx.push(base, base + 1, base + 2);
+      };
+      for (let i = 0; i < 4; i++) {
+        const cur = ring[i], nxt = ring[(i + 1) % 4];
+        addTri(T, cur, nxt);
+        addTri(B, nxt, cur);
+      }
+      return { pos, nrm, idx };
+    }
+
+    function makeGeodesicIcosaPart(r = 2.45) {
+      const t = (1 + Math.sqrt(5)) * 0.5;
+      const rawV = [
+        [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
+        [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
+        [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
+      ].map((v) => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l]; });
+      const faces = [
+        [0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11], [1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],
+        [3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9], [4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1],
+      ];
+      const mid = (a, b) => { const m = [(a[0]+b[0])*0.5,(a[1]+b[1])*0.5,(a[2]+b[2])*0.5], l = Math.hypot(...m)||1; return [m[0]/l,m[1]/l,m[2]/l]; };
+      const pos = [], nrm = [], idx = [];
+      const emit = (a, b, c) => {
+        const base = pos.length / 3;
+        for (const q of [a, b, c]) { pos.push(q[0] * r, q[1] * r, q[2] * r); nrm.push(q[0], q[1], q[2]); }
+        idx.push(base, base + 1, base + 2);
+      };
+      for (const [ia, ib, ic] of faces) {
+        const a = rawV[ia], b = rawV[ib], c = rawV[ic], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+        emit(a, ab, ca); emit(b, bc, ab); emit(c, ca, bc); emit(ab, bc, ca);
+      }
+      return { pos, nrm, idx };
+    }
+
+    function makeArchetypeProceduralGeo(archetype) {
+      if (archetype === "api-gateway") {
+        return mergeGeoParts([buildCylPart(2.28, 2.28, 4.2, 6, 0, 0, 0), buildCylPart(2.75, 2.75, 0.18, 18, 0, 2.48, 0)]);
+      }
+      if (archetype === "database-sql" || archetype === "database-vector") {
+        return mergeGeoParts([
+          buildCylPart(2.2, 2.2, 0.82, 24, 0, -1.38, 0),
+          buildCylPart(2.2, 2.2, 0.82, 24, 0, 0.0, 0),
+          buildCylPart(2.2, 2.2, 0.82, 24, 0, 1.38, 0),
+        ]);
+      }
+      if (archetype === "cache") {
+        return mergeGeoParts([makeBeveledBlockPart(2.9, 2.9, 2.9, 0.18, 0), makeBeveledBlockPart(1.5, 1.5, 1.5, 0.1, 0)]);
+      }
+      if (archetype === "queue-broker") {
+        return mergeGeoParts([
+          buildCylPart(1.38, 1.38, 4.4, 20, 0, 0, 0, true),
+          buildCylPart(1.52, 1.52, 0.18, 18, -1.35, 0, 0, true),
+          buildCylPart(1.52, 1.52, 0.18, 18, 0.0, 0, 0, true),
+          buildCylPart(1.52, 1.52, 0.18, 18, 1.35, 0, 0, true),
+        ]);
+      }
+      if (archetype === "ai-engine") {
+        return mergeGeoParts([makeGeodesicIcosaPart(2.48), makeGeodesicIcosaPart(1.05)]);
+      }
+      if (archetype === "external-api") {
+        return mergeGeoParts([makeOctahedronPart(2.35, 0)]);
+      }
+      return mergeGeoParts([makeBeveledBlockPart(4.4, 4.3, 4.4, 0.44, 0)]);
+    }
+
+    function updateFunctionWorldPositions(dt) {
+      state.globalTeardownCurrent += (state.globalTeardownTarget - state.globalTeardownCurrent) * Math.min(1, dt * 6.5);
+      if (Math.abs(state.globalTeardownCurrent - state.globalTeardownTarget) < 0.0005) state.globalTeardownCurrent = state.globalTeardownTarget;
+      for (const s of sysData.services) {
+        s.localTeardown += (s.localTeardownTarget - s.localTeardown) * Math.min(1, dt * 6.5);
+        if (Math.abs(s.localTeardown - s.localTeardownTarget) < 0.0005) s.localTeardown = s.localTeardownTarget;
+      }
+      for (const f of sysData.functions) {
+        const svc = svcMap[f.serviceId]; if (!svc) continue;
+        const effTd = Math.max(state.globalTeardownCurrent, svc.localTeardown);
+        f.worldPos[0] = svc.pos[0] + f.localX + (f.sublayerIndex - 1.5) * 0.38 * effTd;
+        f.worldPos[1] = svc.pos[1] + f.plateBaseY + (1.5 - f.sublayerIndex) * 2.4 * effTd;
+        f.worldPos[2] = svc.pos[2] + f.localZ;
+      }
+    }
+
+    function computeFnFocusAndState(i) {
+      const f = sysData.functions[i], svc = svcMap[f.serviceId];
+      const hasIso = state.isolatedFnSet !== null;
+      if (state.viewMode === "xray") {
+        const roleMismatch = hasIso && !state.isolatedFnSet.has(i);
+        const isCrit = f.riskLevel === "critical" || f.riskLevel === "high" || svc?.failed;
+        const isWarn = f.spof || f.riskLevel === "medium" || svc?.fallbackActive;
+        const st = isCrit ? 1.0 : (isWarn ? 2.0 : 0.0);
+        const foc = roleMismatch ? 0.08 : (isCrit ? 1.65 : (isWarn ? 1.45 : 0.12));
+        return [foc, st];
+      }
+      const st = svc?.failed ? 1.0 : (svc?.fallbackActive ? 2.0 : 0.0);
+      if (state.activeArchetypeFilter === "macro-domain") return [0.20, st];
+      if (state.activeArchetypeFilter === "function") return [i === state.hoverFnId ? 1.6 : 1.4, st];
+      const foc = hasIso ? (state.isolatedFnSet.has(i) ? 1.38 : 0.09) : (i === state.hoverFnId ? 1.45 : 1.0);
+      return [foc, st];
+    }
+
+    // Shaders GLSL (cero arreglos dinamicos de uniforms)
+    const VS_FRESNEL = `
+      varying vec3 vWN, vWP;
+      void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vWP = wp.xyz; vWN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * wp; }
+    `;
+    const FS_FRESNEL = `
+      precision highp float;
+      uniform vec3 uColor; uniform float uAlpha, uFocus;
+      varying vec3 vWN, vWP;
+      void main() {
+        float fresnel = pow(clamp(1.0 - abs(dot(normalize(vWN), normalize(cameraPosition - vWP))), 0.0, 1.0), 2.55);
+        gl_FragColor = vec4(uColor * (0.45 + 0.70 * fresnel) * (0.35 + 0.65 * uFocus), clamp(uAlpha * (0.015 + 0.34 * fresnel) * (0.22 + 0.78 * uFocus), 0.0, 0.78));
+      }
+    `;
+    const VS_FN = `
+      attribute vec3 aColor; attribute float aFocus, aState, aSeed;
+      uniform float uTime;
+      varying vec3 vNV, vVP, vCol; varying float vFocus, vState, vBeat;
+      void main() {
+        vCol = aColor; vFocus = aFocus; vState = aState; vBeat = 0.5 + 0.5 * sin(uTime * 6.5 + aSeed);
+        float expand = aState > 0.5 && aState < 1.5 ? (1.0 + 0.22 * vBeat) : 1.0;
+        mat4 instMat = mat4(1.0);
+        #ifdef USE_INSTANCING
+          instMat = instanceMatrix;
+        #endif
+        vec4 mv = modelViewMatrix * instMat * vec4(position * expand, 1.0);
+        vVP = -mv.xyz;
+        mat3 nm = mat3(modelViewMatrix);
+        #ifdef USE_INSTANCING
+          nm = mat3(modelViewMatrix) * mat3(instMat);
+        #endif
+        vNV = normalize(nm * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `;
+    const FS_FN = `
+      precision highp float;
+      varying vec3 vNV, vVP, vCol; varying float vFocus, vState, vBeat;
+      void main() {
+        float core = pow(clamp(dot(normalize(vNV), normalize(vVP)), 0.0, 1.0), 1.35);
+        float rim = pow(clamp(1.0 - dot(normalize(vNV), normalize(vVP)), 0.0, 1.0), 2.3);
+        vec3 col = vCol; float flash = 0.0;
+        if (vState > 0.5 && vState < 1.5) { col = mix(vec3(0.925, 0.282, 0.600), vec3(1.0, 0.45, 0.45), vBeat); flash = 0.48 + 0.62 * vBeat; }
+        else if (vState > 1.5) { col = mix(vec3(0.961, 0.620, 0.043), vec3(1.0, 0.80, 0.25), vBeat); flash = 0.35 + 0.35 * vBeat; }
+        float boost = vFocus * (0.72 + 0.56 * core + 0.26 * rim + flash);
+        gl_FragColor = vec4(mix(col * boost, vec3(0.96, 0.98, 1.0), clamp((core * vFocus - 0.85) * 0.35, 0.0, 0.40)), 1.0);
+      }
+    `;
+    const VS_PIPE = `
+      attribute vec3 aColor; attribute float aFocus, aMode;
+      varying vec3 vCol; varying float vFocus, vMode;
+      void main() { vCol = aColor; vFocus = aFocus; vMode = aMode; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `;
+    const FS_PIPE = `
+      precision highp float;
+      varying vec3 vCol; varying float vFocus, vMode;
+      void main() {
+        if (vMode < -0.5) discard;
+        vec3 col = vMode > 1.5 ? vec3(0.961, 0.620, 0.043) : (vMode > 0.5 ? vec3(0.925, 0.282, 0.600) : vCol);
+        gl_FragColor = vec4(col * (0.45 + 0.72 * vFocus), clamp((0.06 + 0.52 * vFocus) * (vMode > 0.5 ? 1.25 : 1.0), 0.04, 0.94));
+      }
+    `;
+    const VS_PACKET = `
+      attribute vec3 aP0, aP1, aP2, aColor; attribute float aPhase, aSpeed, aSize, aFocus, aMode;
+      uniform float uTime, uPixelRatio;
+      varying vec3 vCol; varying float vFocus, vLife, vHidden;
+      void main() {
+        vHidden = aMode < -0.5 ? 1.0 : 0.0;
+        float speedMul = aMode > 1.5 ? 1.65 : (aMode > 0.5 ? 0.32 : 1.0);
+        float t = fract(aPhase + uTime * aSpeed * speedMul), omt = 1.0 - t;
+        vec4 mv = modelViewMatrix * vec4(omt * omt * aP0 + 2.0 * omt * t * aP1 + t * t * aP2, 1.0);
+        vCol = aMode > 1.5 ? vec3(0.961, 0.620, 0.043) : (aMode > 0.5 ? vec3(0.925, 0.282, 0.600) : aColor);
+        vFocus = aFocus * (aMode > 0.5 ? 1.4 : 1.0); vLife = sin(t * 3.1415926);
+        gl_PointSize = vHidden > 0.5 ? 0.0 : clamp((aSize * 24.0 * uPixelRatio) / max(1.8, -mv.z * 0.22), 3.0, 22.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `;
+    const FS_PACKET = `
+      precision highp float;
+      varying vec3 vCol; varying float vFocus, vLife, vHidden;
+      void main() {
+        if (vHidden > 0.5) discard;
+        float d = length(gl_PointCoord - vec2(0.5)) * 2.0; if (d > 1.0) discard;
+        float en = (0.45 + 0.90 * vFocus) * exp(-d * d * 4.0) * vLife;
+        gl_FragColor = vec4(mix(vCol * 1.15, vec3(0.96, 0.98, 1.0), smoothstep(0.42, 0.0, d) * 0.42) * en, clamp(en, 0.0, 0.95));
+      }
+    `;
+
+    const labelPool = [];
+    for (let i = 0; i < 24; i++) { const el = document.createElement("div"); el.className = "lod-tag"; el.style.display = "none"; labelLayer.appendChild(el); labelPool.push(el); }
+    const closeupCard = document.createElement("div"); closeupCard.className = "lod-card fn-card"; closeupCard.style.display = "none"; labelLayer.appendChild(closeupCard);
+
+    // Tarjeta de funcion (misma jerarquia en el motor Three.js y en el respaldo WebGL2):
+    // firma corta + icono del rol, subcapa, firma completa, latencia ms / riesgo / conexiones, nota, origen y accion.
+    const latencyColor = (ms) => (ms < 50 ? "#6ee7b7" : (ms <= 200 ? "#fbbf24" : "#f9a8d4"));
+    const RISK_STYLE = {
+      none: ["Ninguno", "rgba(255,255,255,0.06)", "#cbd5e1"],
+      medium: ["Medio", "rgba(245,158,11,0.12)", "#fde68a"],
+      high: ["Alto", "rgba(236,72,153,0.12)", "#fbcfe8"],
+      critical: ["Crítico", "#9d174d", "#fdf2f8"],
+    };
+    function buildFnCardContent(el, fn) {
+      const svc = svcMap[fn.serviceId], arch = svc?.archetype || "microservice";
+      const meta = ARCHETYPE_META[arch] || ARCHETYPE_META.microservice;
+      el.innerHTML = "";
+      const head = makeEl("div", "fn-card-head"), title = makeEl("span", "fn-card-title");
+      title.insertAdjacentHTML("beforeend", `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${meta.hex}" stroke-width="1.7" stroke-linejoin="round" style="color:${meta.hex}" aria-hidden="true">${meta.svg}</svg>`);
+      title.appendChild(makeEl("strong", "", `${fn.name}()`));
+      head.appendChild(title);
+      head.appendChild(makeEl("span", "fn-card-sub", fn.sublayerName || SUBLAYER_NAMES[fn.sublayerIndex] || ""));
+      el.appendChild(head);
+      if (fn.signature) el.appendChild(makeEl("div", "fn-card-sig", fn.signature));
+      const metrics = makeEl("div", "fn-card-metrics");
+      const cell = (label, value, color, bg, mono = true) => {
+        const c = makeEl("div", "fn-card-cell"); if (bg) c.style.background = bg;
+        c.appendChild(makeEl("span", "", label));
+        const b = makeEl("b", "", value); b.style.color = color; if (!mono) b.style.fontFamily = "inherit";
+        c.appendChild(b); return c;
+      };
+      const ms = Number(fn.latencyMs || 0), rk = RISK_STYLE[fn.riskLevel] || RISK_STYLE.none;
+      const deg = Number(fn.degree || ((fn.upstream?.length || 0) + (fn.downstream?.length || 0)) || 0);
+      metrics.appendChild(cell("Latencia", `${ms} ms`, latencyColor(ms)));
+      metrics.appendChild(cell("Riesgo", rk[0], rk[2], rk[1], false));
+      metrics.appendChild(cell("Conexiones", String(deg), "#e2e8f0"));
+      el.appendChild(metrics);
+      if (fn.notes) el.appendChild(makeEl("p", "fn-card-notes", fn.notes));
+      if (fn.fallbackRule) { const fb = makeEl("p", "fn-card-notes", `Fallback: ${fn.fallbackRule}`); fb.style.color = "#fde68a"; el.appendChild(fb); }
+      const foot = makeEl("div", "fn-card-foot");
+      foot.appendChild(makeEl("span", "fn-card-file", fn.file || svc?.name || ""));
+      const openBtn = makeEl("button", "fn-card-btn", "Abrir en 3D");
+      openBtn.type = "button"; openBtn.title = "[ ABRIR HTML 3D DE FUNCIÓN ]";
+      openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); openSingleFunctionInspector(fn.index); });
+      foot.appendChild(openBtn); el.appendChild(foot);
+    }
+
+    function updateLodOverlay(projectFn, dist, placeCard = null) {
+      let lod = "MACRO (>45u)";
+      if (dist < 8) lod = "PRIMER PLANO (<8u)";
+      else if (dist < 20) lod = "SUBCAPAS & FN (8-20u)";
+      else if (dist <= 45) lod = "SERVICIOS & DB (20-45u)";
+      state.currentDist = dist;
+      lodBadge.textContent = `LOD: ${lod} · ${dist.toFixed(1)}u`;
+
+      const vw = window.innerWidth, vh = window.innerHeight, entries = [];
+      if (dist > 34 || state.selectedFnId < 0) {
+        for (const m of sysData.macros) entries.push({ pos: [m.pos[0], m.pos[1] + 9.2, m.pos[2]], text: `${m.id} · ${m.name}`, cls: "lod-tag is-macro" });
+      }
+      if (dist <= 45 || state.viewMode === "xray") {
+        for (const s of sysData.services) {
+          if (state.isolatedSvcSet && !state.isolatedSvcSet.has(s.id)) continue;
+          const st = getServiceStatus(s);
+          const extra = st === "failed" || (state.viewMode === "xray" && (s.riskLevel === "critical" || s.riskLevel === "high")) ? " is-failed" : (st === "fallback" || (state.viewMode === "xray" && s.spof) ? " is-fallback" : "");
+          entries.push({ pos: [s.pos[0], s.pos[1] + 3.4, s.pos[2]], text: s.isAddedInToBe ? `[TO-BE] ${s.name}` : s.name, cls: `lod-tag${extra}` });
+        }
+      }
+      if (dist < 20 || state.hoverFnId >= 0 || state.viewMode === "xray") {
+        const list = state.viewMode === "xray"
+          ? sysData.functions.filter((f) => f.riskLevel === "critical" || f.riskLevel === "high" || f.spof).slice(0, 14)
+          : (state.isolatedFnSet ? [...state.isolatedFnSet].map((id) => sysData.functions[id]).filter(Boolean).slice(0, 12) : (state.hoverFnId >= 0 ? [sysData.functions[state.hoverFnId]] : []));
+        for (const f of list) entries.push({ pos: [f.worldPos[0], f.worldPos[1] + 0.55, f.worldPos[2]], text: state.viewMode === "xray" ? `${f.name}() [${(f.riskCodes || ["SPOF"])[0] || "RIESGO"}]` : `${f.name}()`, cls: `lod-tag${state.viewMode === "xray" ? (f.spof ? " is-fallback" : " is-failed") : ""}` });
+      }
+
+      let poolIdx = 0; const placed = [];
+      for (const item of entries) {
+        if (poolIdx >= labelPool.length) break;
+        const p = projectFn(item.pos[0], item.pos[1], item.pos[2]);
+        if (!p || p.z > 1 || p.z < -1) continue;
+        const sx = (p.x * 0.5 + 0.5) * vw, sy = (-p.y * 0.5 + 0.5) * vh;
+        if (sx < 70 || sx > vw - 70 || sy < 60 || sy > vh - 76) continue;
+        if (placed.some((q) => Math.abs(q[0] - sx) < 115 && Math.abs(q[1] - sy) < 26)) continue;
+        placed.push([sx, sy]);
+        const el = labelPool[poolIdx++]; el.className = item.cls; el.textContent = item.text;
+        el.style.left = `${sx.toFixed(1)}px`; el.style.top = `${sy.toFixed(1)}px`; el.style.display = "block";
+      }
+      for (let i = poolIdx; i < labelPool.length; i++) labelPool[i].style.display = "none";
+
+      const fnCardTarget = state.selectedFnId >= 0 ? sysData.functions[state.selectedFnId] : null;
+      if (placeCard) {
+        // Motor Three.js: la tarjeta es un CSS2DObject anclado a la esfera (ver placeFnCard)
+        closeupCard.style.display = "none"; placeCard(fnCardTarget); return;
+      }
+      if (fnCardTarget && (dist < 11.5 || state.selectedFnId >= 0)) {
+        const p = projectFn(fnCardTarget.worldPos[0], fnCardTarget.worldPos[1] + 0.75, fnCardTarget.worldPos[2]);
+        if (p && p.z >= -1 && p.z <= 1) {
+          closeupCard.style.left = `${Math.round(Math.max(168, Math.min(vw - 168, (p.x * 0.5 + 0.5) * vw)))}px`;
+          closeupCard.style.top = `${Math.round(Math.max(200, Math.min(vh - 96, (-p.y * 0.5 + 0.5) * vh)))}px`;
+          closeupCard.style.display = "flex";
+          const cardKey = `${state.mode}:${fnCardTarget.index}`;
+          if (closeupCard.dataset.fnId !== cardKey) { closeupCard.dataset.fnId = cardKey; buildFnCardContent(closeupCard, fnCardTarget); }
+        } else closeupCard.style.display = "none";
+      } else closeupCard.style.display = "none";
+    }
+
+    async function startThreeJsEngine() {
+      const [THREE, { OrbitControls }, { EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }, { CSS2DRenderer, CSS2DObject }] = await Promise.all([
+        import("three"),
+        import("three/addons/controls/OrbitControls.js"),
+        import("three/addons/postprocessing/EffectComposer.js"),
+        import("three/addons/postprocessing/RenderPass.js"),
+        import("three/addons/postprocessing/UnrealBloomPass.js"),
+        import("three/addons/postprocessing/OutputPass.js"),
+        import("three/addons/renderers/CSS2DRenderer.js"),
+      ]);
+
+      engineBadge.textContent = "THREE.JS ES · BLOOM";
+      const w = window.innerWidth, h = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+      renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); renderer.setClearColor(0x0b0d13, 1);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+
+      const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b0d13); scene.fog = new THREE.FogExp2(0x0b0d13, 0.0068);
+      const camera = new THREE.PerspectiveCamera(45, w / h, 0.2, 220); camera.position.set(0, 23, 47);
+
+      const css2DRenderer = new CSS2DRenderer(); css2DRenderer.setSize(w, h);
+      css2DRenderer.domElement.style.position = "fixed"; css2DRenderer.domElement.style.inset = "0";
+      css2DRenderer.domElement.style.pointerEvents = "none"; css2DRenderer.domElement.style.zIndex = "3";
+      document.body.appendChild(css2DRenderer.domElement);
+
+      // Tarjeta de funcion como CSS2DObject: DOM nitido, fuera del UnrealBloomPass, anclado sobre la esfera
+      const fnCardEl = document.createElement("div"); fnCardEl.className = "fn-card";
+      fnCardEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+      const fnCardObj = new CSS2DObject(fnCardEl); fnCardObj.center.set(0.5, 1.0); fnCardObj.visible = false; scene.add(fnCardObj);
+      let fnCardKey = "";
+      const placeFnCard = (fn) => {
+        if (!fn) { fnCardObj.visible = false; fnCardKey = ""; return; }
+        fnCardObj.visible = true;
+        fnCardObj.position.set(fn.worldPos[0], fn.worldPos[1] + (fn.radius || 0.3) + 0.35, fn.worldPos[2]);
+        const key = `${state.mode}:${fn.index}`;
+        if (key !== fnCardKey) { fnCardKey = key; buildFnCardContent(fnCardEl, fn); }
+      };
+      // CSS2DRenderer escribe translate con decimales (texto borroso): se reescribe a pixeles enteros y dentro de pantalla
+      const crispFnCard = () => {
+        if (!fnCardObj.visible || fnCardEl.style.display === "none") return;
+        const m = /translate\(([-\d.e]+)px,\s*([-\d.e]+)px\)\s*$/.exec(fnCardEl.style.transform); if (!m) return;
+        const cw = fnCardEl.offsetWidth, ch = fnCardEl.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+        const x = Math.round(Math.max(8, Math.min(vw - cw - 8, parseFloat(m[1]) - cw * 0.5)));
+        const y = Math.round(Math.max(64, Math.min(vh - ch - 8, parseFloat(m[2]) - ch - 10)));
+        fnCardEl.style.transform = `translate(${x}px, ${y}px)`;
+      };
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true; controls.dampingFactor = 0.06; controls.minDistance = 2.5; controls.maxDistance = 95; controls.target.set(0, 0, 0);
+
+      const composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.52, 0.30, 0.62);
+      composer.addPass(bloomPass); composer.addPass(new OutputPass());
+
+      let rootGroup = new THREE.Group(); scene.add(rootGroup);
+      let roleGroups = {}, macroMeshes = [], svcVisuals = [], svcHitMeshes = [], fnMesh = null, fnMat = null, fnFocusInst = null, fnStateInst = null, fnFocusAttr = null, fnStateAttr = null;
+      let pipeMesh = null, pipePosAttr = null, pipeFocAttr = null, pipeModeAttr = null, ePos = null, eFoc = null, eMode = null;
+      let pktPoints = null, pktMat = null, pktP0 = null, pktP1 = null, pktP2 = null, pktFoc = null, pktMode = null, pP0 = null, pP1 = null, pP2 = null, pFoc = null, pMode = null;
+      const SEGS = 18, V_PER_PIPE = SEGS + 1, dummy = new THREE.Object3D();
+
+      function procToThreeGeo(pg) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pg.positions, 3));
+        geo.setAttribute("normal", new THREE.BufferAttribute(pg.normals, 3));
+        geo.setIndex(new THREE.BufferAttribute(pg.indices, 1));
+        return geo;
+      }
+
+      function mkFresnelMat(rgb, alpha = 0.68) {
+        return new THREE.ShaderMaterial({
+          vertexShader: VS_FRESNEL, fragmentShader: FS_FRESNEL,
+          uniforms: { uColor: { value: new THREE.Vector3(...rgb) }, uAlpha: { value: alpha }, uFocus: { value: 1 } },
+          transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        });
+      }
+
+      function updateFnMatrices() {
+        for (let i = 0; i < sysData.functions.length; i++) {
+          const f = sysData.functions[i]; dummy.position.set(f.worldPos[0], f.worldPos[1], f.worldPos[2]);
+          dummy.scale.setScalar(f.radius * (i === state.selectedFnId || i === state.hoverFnId ? 1.45 : 1.0));
+          dummy.updateMatrix(); fnMesh.setMatrixAt(i, dummy.matrix);
+        }
+        fnMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      function rebuildPipeCurvesFromWorldPos() {
+        for (let pi = 0; pi < sysData.pipes.length; pi++) {
+          const p = sysData.pipes[pi], a = sysData.functions[p.u].worldPos, b = sysData.functions[p.v].worldPos;
+          const archY = p.isFallback ? 5.6 : (p.tier === "macro" ? 4.4 : (p.tier === "service" ? 2.6 : 0.7));
+          const mx = (a[0] + b[0]) * 0.5, my = (a[1] + b[1]) * 0.5 + archY, mz = (a[2] + b[2]) * 0.5;
+          p._p0 = a; p._p1 = [mx, my, mz]; p._p2 = b;
+          const bv = pi * V_PER_PIPE;
+          for (let s = 0; s < V_PER_PIPE; s++) {
+            const t = s / SEGS, omt = 1 - t, v3 = (bv + s) * 3;
+            ePos[v3] = omt * omt * a[0] + 2 * omt * t * mx + t * t * b[0];
+            ePos[v3 + 1] = omt * omt * a[1] + 2 * omt * t * my + t * t * b[1];
+            ePos[v3 + 2] = omt * omt * a[2] + 2 * omt * t * mz + t * t * b[2];
+          }
+        }
+        pipePosAttr.needsUpdate = true;
+        for (let i = 0; i < sysData.pulses.length; i++) {
+          const p = sysData.pipes[sysData.pulses[i].pipeId], i3 = i * 3;
+          pP0[i3] = p._p0[0]; pP0[i3 + 1] = p._p0[1]; pP0[i3 + 2] = p._p0[2];
+          pP1[i3] = p._p1[0]; pP1[i3 + 1] = p._p1[1]; pP1[i3 + 2] = p._p1[2];
+          pP2[i3] = p._p2[0]; pP2[i3 + 1] = p._p2[1]; pP2[i3 + 2] = p._p2[2];
+        }
+        pktP0.needsUpdate = true; pktP1.needsUpdate = true; pktP2.needsUpdate = true;
+      }
+
+      rebuildEngineScene = () => {
+        scene.remove(rootGroup);
+        rootGroup.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) { if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose()); else o.material.dispose(); }
+        });
+        rootGroup = new THREE.Group(); scene.add(rootGroup);
+        roleGroups = {};
+        for (const rKey of ARCHETYPE_ORDER) {
+          const g = new THREE.Group(); g.name = `role-${rKey}`; rootGroup.add(g); roleGroups[rKey] = g;
+        }
+
+        // 1. macro-domain: Carcasa envolvente prismatica translucida Fresnel (#06b6d4)
+        macroMeshes = sysData.macros.map((m) => {
+          const geo = procToThreeGeo(makePrismaticMacroShellGeo(m.radii[0], m.radii[1], m.radii[2]));
+          const mat = mkFresnelMat(FLOW_COLORS.API, 0.88);
+          const mesh = new THREE.Mesh(geo, mat); mesh.position.set(...m.pos); mesh.renderOrder = 4;
+          const edgeMat = new THREE.LineBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.26 });
+          mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 12), edgeMat));
+          roleGroups["macro-domain"].add(mesh);
+          return { macroId: m.id, mesh, mat, edgeMat };
+        });
+
+        // 2. Siluetas diferenciadas por rol arquitectonico (8 arquetipos de servicio)
+        svcVisuals = [];
+        svcHitMeshes = [];
+        const plateBoxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(3.7, 0.10, 3.7));
+        const plateHexEdges = new THREE.EdgesGeometry(new THREE.CylinderGeometry(1.92, 1.92, 0.08, 6));
+        const bevSlabGeo = procToThreeGeo(mergeGeoParts([makeBeveledBlockPart(3.96, 0.24, 3.96, 0.28, 0)]));
+        const bevSlabEdges = new THREE.EdgesGeometry(bevSlabGeo, 14);
+
+        sysData.services.forEach((s, si) => {
+          const arch = s.archetype || "microservice";
+          const baseCol = getArchetypeColor(arch);
+          const hexColor = new THREE.Color(baseCol[0], baseCol[1], baseCol[2]);
+          const anchor = new THREE.Group();
+          anchor.position.set(...s.pos);
+          roleGroups[arch].add(anchor);
+
+          const fresnelMats = [];
+          const accentMats = [];
+          const plates = [];
+          const discs = [];
+          const queueBeads = [];
+          let orbitPivot = null, pulseCube = null, geoShell = null, aiCore = null, aiCoreMat = null, extCage = null;
+
+          const registerHit = (m) => { m.userData.svcId = s.id; svcHitMeshes.push(m); };
+          const mkEdgeMat = (op = 0.48) => {
+            const m = new THREE.LineBasicMaterial({ color: hexColor, transparent: true, opacity: op });
+            accentMats.push({ mat: m, baseOp: op, isLine: true });
+            return m;
+          };
+
+          if (arch === "api-gateway") {
+            // Prisma hexagonal + anillo orbital superior giratorio
+            const hexGeo = new THREE.CylinderGeometry(2.28, 2.28, 4.25, 6);
+            const mat = mkFresnelMat(baseCol, 0.72); fresnelMats.push(mat);
+            const hexMesh = new THREE.Mesh(hexGeo, mat); hexMesh.renderOrder = 3; anchor.add(hexMesh); registerHit(hexMesh);
+            hexMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(hexGeo, 12), mkEdgeMat(0.55)));
+            orbitPivot = new THREE.Group(); orbitPivot.position.set(0, 2.55, 0); orbitPivot.rotation.z = 0.15; anchor.add(orbitPivot);
+            const ringMat = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.85, depthWrite: false });
+            accentMats.push({ mat: ringMat, baseOp: 0.85 });
+            const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(2.75, 0.085, 10, 42), ringMat);
+            ringMesh.rotation.x = Math.PI * 0.5; orbitPivot.add(ringMesh);
+            const beadGeo = new THREE.SphereGeometry(0.20, 10, 8);
+            for (let k = 0; k < 3; k++) {
+              const bm = new THREE.Mesh(beadGeo, ringMat);
+              const a = (k / 3) * Math.PI * 2; bm.position.set(Math.cos(a) * 2.75, 0, Math.sin(a) * 2.75);
+              orbitPivot.add(bm);
+            }
+            for (let subIdx = 0; subIdx < 4; subIdx++) {
+              const pm = mkEdgeMat(0.42);
+              const pw = new THREE.LineSegments(plateHexEdges, pm); pw.position.set(0, (1.5 - subIdx) * 0.92, 0); anchor.add(pw);
+              plates.push({ subIdx, wire: pw, mat: pm });
+            }
+          } else if (arch === "database-sql" || arch === "database-vector") {
+            // Cilindros apilados en 3 discos luminosos (#10b981 SQL / #a855f7 Vector)
+            const discGeo = new THREE.CylinderGeometry(2.22, 2.22, 0.84, 28);
+            const rimGeo = new THREE.TorusGeometry(2.23, 0.052, 8, 36);
+            for (let dIdx = 0; dIdx < 3; dIdx++) {
+              const dMat = mkFresnelMat(baseCol, 0.78); fresnelMats.push(dMat);
+              const dm = new THREE.Mesh(discGeo, dMat); dm.position.set(0, (1 - dIdx) * 1.38, 0); dm.renderOrder = 3;
+              const rimMat = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.62, depthWrite: false });
+              accentMats.push({ mat: rimMat, baseOp: 0.62 });
+              const rim = new THREE.Mesh(rimGeo, rimMat); rim.rotation.x = Math.PI * 0.5; rim.position.y = 0.40; dm.add(rim);
+              anchor.add(dm); registerHit(dm);
+              discs.push({ dIdx, mesh: dm });
+            }
+            if (arch === "database-vector") {
+              const spineGeo = new THREE.CylinderGeometry(0.58, 0.58, 3.85, 6);
+              anchor.add(new THREE.LineSegments(new THREE.EdgesGeometry(spineGeo), mkEdgeMat(0.45)));
+            }
+          } else if (arch === "cache") {
+            // Cubo compacto de alta frecuencia en cian neon (#38bdf8)
+            const cGeo = new THREE.BoxGeometry(2.92, 2.92, 2.92);
+            const mat = mkFresnelMat(baseCol, 0.76); fresnelMats.push(mat);
+            const cMesh = new THREE.Mesh(cGeo, mat); cMesh.renderOrder = 3; anchor.add(cMesh); registerHit(cMesh);
+            cMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(cGeo), mkEdgeMat(0.68)));
+            const innerGeo = new THREE.BoxGeometry(1.55, 1.55, 1.55);
+            const innerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.34, depthWrite: false });
+            accentMats.push({ mat: innerMat, baseOp: 0.34 });
+            pulseCube = new THREE.Mesh(innerGeo, innerMat);
+            pulseCube.add(new THREE.LineSegments(new THREE.EdgesGeometry(innerGeo), mkEdgeMat(0.82)));
+            anchor.add(pulseCube);
+            for (let subIdx = 0; subIdx < 4; subIdx++) {
+              const pm = mkEdgeMat(0.38);
+              const pw = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2.4, 0.08, 2.4)), pm);
+              pw.position.set(0, (1.5 - subIdx) * 0.72, 0); anchor.add(pw);
+              plates.push({ subIdx, wire: pw, mat: pm });
+            }
+          } else if (arch === "queue-broker") {
+            // Capsula/cilindro horizontal segmentado con fila de paquetes
+            const mat = mkFresnelMat(baseCol, 0.70); fresnelMats.push(mat);
+            const barrelGeo = new THREE.CylinderGeometry(1.38, 1.38, 4.3, 22);
+            const barrel = new THREE.Mesh(barrelGeo, mat); barrel.rotation.z = Math.PI * 0.5; barrel.renderOrder = 3;
+            anchor.add(barrel); registerHit(barrel);
+            const capGeo = new THREE.SphereGeometry(1.38, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+            const capL = new THREE.Mesh(capGeo, mat); capL.rotation.z = Math.PI * 0.5; capL.position.x = -2.15; anchor.add(capL);
+            const capR = new THREE.Mesh(capGeo, mat); capR.rotation.z = -Math.PI * 0.5; capR.position.x = 2.15; anchor.add(capR);
+            const segGeo = new THREE.TorusGeometry(1.42, 0.048, 8, 28);
+            const segMat = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.68, depthWrite: false });
+            accentMats.push({ mat: segMat, baseOp: 0.68 });
+            for (const xOff of [-1.72, -0.86, 0, 0.86, 1.72]) {
+              const sr = new THREE.Mesh(segGeo, segMat); sr.rotation.y = Math.PI * 0.5; sr.position.x = xOff; anchor.add(sr);
+            }
+            const pktBeadGeo = new THREE.SphereGeometry(0.22, 12, 10);
+            const pktBeadMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92, depthWrite: false });
+            accentMats.push({ mat: pktBeadMat, baseOp: 0.92, keepTint: true });
+            for (let k = 0; k < 5; k++) {
+              const bMesh = new THREE.Mesh(pktBeadGeo, pktBeadMat); anchor.add(bMesh); queueBeads.push(bMesh);
+            }
+          } else if (arch === "ai-engine") {
+            // Icosaedro geodesico complejo con nucleo interno pulsante (#a855f7 / #ec4899)
+            const icoGeo = new THREE.IcosahedronGeometry(2.5, 1);
+            const mat = mkFresnelMat(FLOW_COLORS.AI, 0.72); fresnelMats.push(mat);
+            geoShell = new THREE.Mesh(icoGeo, mat); geoShell.renderOrder = 3; anchor.add(geoShell); registerHit(geoShell);
+            geoShell.add(new THREE.LineSegments(new THREE.WireframeGeometry(icoGeo), mkEdgeMat(0.52)));
+            aiCoreMat = new THREE.MeshBasicMaterial({ color: 0xec4899, transparent: true, opacity: 0.82, depthWrite: false });
+            accentMats.push({ mat: aiCoreMat, baseOp: 0.82, keepTint: true });
+            aiCore = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 2), aiCoreMat);
+            anchor.add(aiCore);
+          } else if (arch === "external-api") {
+            // Octaedro/diamante en el perimetro exterior del dominio
+            const octGeo = new THREE.OctahedronGeometry(2.35, 0);
+            const mat = mkFresnelMat(baseCol, 0.74); fresnelMats.push(mat);
+            const octMesh = new THREE.Mesh(octGeo, mat); octMesh.renderOrder = 3; anchor.add(octMesh); registerHit(octMesh);
+            octMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(octGeo), mkEdgeMat(0.65)));
+            extCage = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.OctahedronGeometry(2.78, 0)), mkEdgeMat(0.36));
+            anchor.add(extCage);
+          } else {
+            // microservice: Bloque modular biselado divisible en 4 placas horizontales con uTeardown
+            const bevGeo = procToThreeGeo(mergeGeoParts([makeBeveledBlockPart(4.4, 4.3, 4.4, 0.44, 0)]));
+            const mat = mkFresnelMat(baseCol, 0.66); fresnelMats.push(mat);
+            const mMesh = new THREE.Mesh(bevGeo, mat); mMesh.renderOrder = 3; anchor.add(mMesh); registerHit(mMesh);
+            mMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(bevGeo, 14), mkEdgeMat(0.42)));
+            for (let subIdx = 0; subIdx < 4; subIdx++) {
+              const pGroup = new THREE.Group();
+              pGroup.position.set(0, (1.5 - subIdx) * 0.92, 0);
+              const slabMat = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.14, depthWrite: false });
+              const wireMat = new THREE.LineBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.52 });
+              pGroup.add(new THREE.Mesh(bevSlabGeo, slabMat));
+              pGroup.add(new THREE.LineSegments(bevSlabEdges, wireMat));
+              anchor.add(pGroup);
+              plates.push({ subIdx, wire: pGroup, mat: wireMat, slabMat });
+            }
+          }
+
+          svcVisuals.push({
+            svc: s, arch, seed: si * 0.83, baseCol, anchor,
+            fresnelMats, accentMats, plates, discs, queueBeads,
+            orbitPivot, pulseCube, geoShell, aiCore, aiCoreMat, extCage,
+          });
+        });
+
+        // 3. function (fn()): Esferas internas InstancedMesh escaladas por grado y complejidad
+        const fnCount = sysData.functions.length, fnGeo = new THREE.SphereGeometry(1, 18, 14);
+        const fnCol = new Float32Array(fnCount * 3), fnSd = new Float32Array(fnCount);
+        fnFocusAttr = new Float32Array(fnCount); fnStateAttr = new Float32Array(fnCount);
+        for (let i = 0; i < fnCount; i++) {
+          const f = sysData.functions[i], sArch = svcMap[f.serviceId]?.archetype || "microservice";
+          const col = sArch === "cache" ? FLOW_COLORS.CACHE : (f.nodeType === "API" ? FLOW_COLORS.API : (f.nodeType === "DB" || f.nodeType === "Cola" ? FLOW_COLORS.DB : FLOW_COLORS.AI));
+          fnCol[i * 3] = col[0]; fnCol[i * 3 + 1] = col[1]; fnCol[i * 3 + 2] = col[2]; fnFocusAttr[i] = 1; fnStateAttr[i] = 0; fnSd[i] = i * 0.71;
+        }
+        fnGeo.setAttribute("aColor", new THREE.InstancedBufferAttribute(fnCol, 3));
+        fnFocusInst = new THREE.InstancedBufferAttribute(fnFocusAttr, 1); fnGeo.setAttribute("aFocus", fnFocusInst);
+        fnStateInst = new THREE.InstancedBufferAttribute(fnStateAttr, 1); fnGeo.setAttribute("aState", fnStateInst);
+        fnGeo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(fnSd, 1));
+        fnMat = new THREE.ShaderMaterial({ vertexShader: VS_FN, fragmentShader: FS_FN, uniforms: { uTime: { value: 0 } }, transparent: false, depthWrite: true });
+        fnMesh = new THREE.InstancedMesh(fnGeo, fnMat, fnCount); fnMesh.frustumCulled = false; fnMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 110); fnMesh.renderOrder = 1;
+        roleGroups["function"].add(fnMesh);
+
+        const pCnt = sysData.pipes.length, totV = pCnt * V_PER_PIPE, eCol = new Float32Array(totV * 3), eIdx = new Uint32Array(pCnt * SEGS * 2);
+        ePos = new Float32Array(totV * 3); eFoc = new Float32Array(totV); eMode = new Float32Array(totV); let ep = 0;
+        for (let pi = 0; pi < pCnt; pi++) {
+          const p = sysData.pipes[pi], c = FLOW_COLORS[p.flowType] || FLOW_COLORS.API, bv = pi * V_PER_PIPE;
+          for (let s = 0; s < V_PER_PIPE; s++) { const v = bv + s, v3 = v * 3; eCol[v3] = c[0]; eCol[v3 + 1] = c[1]; eCol[v3 + 2] = c[2]; eFoc[v] = 1; eMode[v] = p.mode; if (s < SEGS) { eIdx[ep++] = v; eIdx[ep++] = v + 1; } }
+        }
+        const pipeGeo = new THREE.BufferGeometry();
+        pipePosAttr = new THREE.BufferAttribute(ePos, 3); pipeGeo.setAttribute("position", pipePosAttr);
+        pipeGeo.setAttribute("aColor", new THREE.BufferAttribute(eCol, 3));
+        pipeFocAttr = new THREE.BufferAttribute(eFoc, 1); pipeGeo.setAttribute("aFocus", pipeFocAttr);
+        pipeModeAttr = new THREE.BufferAttribute(eMode, 1); pipeGeo.setAttribute("aMode", pipeModeAttr);
+        pipeGeo.setIndex(new THREE.BufferAttribute(eIdx, 1));
+        pipeMesh = new THREE.LineSegments(pipeGeo, new THREE.ShaderMaterial({ vertexShader: VS_PIPE, fragmentShader: FS_PIPE, transparent: true, depthWrite: false }));
+        pipeMesh.frustumCulled = false; pipeMesh.renderOrder = 2; rootGroup.add(pipeMesh);
+
+        const pkCnt = sysData.pulses.length, pPos = new Float32Array(pkCnt * 3), pPh = new Float32Array(pkCnt), pSp = new Float32Array(pkCnt), pSz = new Float32Array(pkCnt), pCo = new Float32Array(pkCnt * 3);
+        pP0 = new Float32Array(pkCnt * 3); pP1 = new Float32Array(pkCnt * 3); pP2 = new Float32Array(pkCnt * 3); pFoc = new Float32Array(pkCnt); pMode = new Float32Array(pkCnt);
+        for (let i = 0; i < pkCnt; i++) { const pl = sysData.pulses[i], p = sysData.pipes[pl.pipeId], c = FLOW_COLORS[p.flowType] || FLOW_COLORS.API; pPh[i] = pl.phase; pSp[i] = pl.speed; pSz[i] = pl.size; pCo[i * 3] = c[0]; pCo[i * 3 + 1] = c[1]; pCo[i * 3 + 2] = c[2]; pFoc[i] = 1; pMode[i] = p.mode; }
+        const pktGeo = new THREE.BufferGeometry(); pktGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+        pktP0 = new THREE.BufferAttribute(pP0, 3); pktGeo.setAttribute("aP0", pktP0); pktP1 = new THREE.BufferAttribute(pP1, 3); pktGeo.setAttribute("aP1", pktP1); pktP2 = new THREE.BufferAttribute(pP2, 3); pktGeo.setAttribute("aP2", pktP2);
+        pktGeo.setAttribute("aPhase", new THREE.BufferAttribute(pPh, 1)); pktGeo.setAttribute("aSpeed", new THREE.BufferAttribute(pSp, 1)); pktGeo.setAttribute("aSize", new THREE.BufferAttribute(pSz, 1)); pktGeo.setAttribute("aColor", new THREE.BufferAttribute(pCo, 3));
+        pktFoc = new THREE.BufferAttribute(pFoc, 1); pktGeo.setAttribute("aFocus", pktFoc); pktMode = new THREE.BufferAttribute(pMode, 1); pktGeo.setAttribute("aMode", pktMode);
+        pktMat = new THREE.ShaderMaterial({ vertexShader: VS_PACKET, fragmentShader: FS_PACKET, uniforms: { uTime: { value: 0 }, uPixelRatio: { value: dpr } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+        pktPoints = new THREE.Points(pktGeo, pktMat); pktPoints.frustumCulled = false; pktPoints.renderOrder = 2; rootGroup.add(pktPoints);
+
+        updateFunctionWorldPositions(0.016); updateFnMatrices(); rebuildPipeCurvesFromWorldPos();
+      };
+
+      syncVisualBuffers = () => {
+        const hasIso = state.isolatedFnSet !== null;
+        for (let i = 0; i < sysData.functions.length; i++) {
+          const [foc, st] = computeFnFocusAndState(i);
+          fnFocusAttr[i] = foc; fnStateAttr[i] = st;
+        }
+        fnStateInst.needsUpdate = true; fnFocusInst.needsUpdate = true;
+
+        for (let pi = 0; pi < sysData.pipes.length; pi++) {
+          const p = sysData.pipes[pi];
+          let foc = 1.0;
+          if (state.viewMode === "xray") foc = (fnFocusAttr[p.u] > 1.2 || fnFocusAttr[p.v] > 1.2) ? 1.35 : 0.10;
+          else if (state.activeArchetypeFilter === "macro-domain") foc = 0.16;
+          else if (p.mode > 0.5) foc = 1.45;
+          else if (hasIso) foc = (state.isolatedFnSet.has(p.u) || state.isolatedFnSet.has(p.v)) ? 1.15 : 0.08;
+          p.focus = foc; const bv = pi * V_PER_PIPE;
+          for (let s = 0; s < V_PER_PIPE; s++) { eFoc[bv + s] = foc; eMode[bv + s] = p.mode; }
+        }
+        pipeFocAttr.needsUpdate = true; pipeModeAttr.needsUpdate = true;
+        for (let i = 0; i < sysData.pulses.length; i++) { const p = sysData.pipes[sysData.pulses[i].pipeId]; pFoc[i] = p.focus; pMode[i] = p.mode; }
+        pktFoc.needsUpdate = true; pktMode.needsUpdate = true; updateFnMatrices();
+      };
+
+      const flyAnim = { active: false, startAt: 0, dur: 1200, c0: new THREE.Vector3(), c1: new THREE.Vector3(), t0: new THREE.Vector3(), t1: new THREE.Vector3() };
+      triggerFlyTo = (tg, dist = 12.0) => {
+        flyAnim.active = true; flyAnim.startAt = performance.now();
+        flyAnim.c0.copy(camera.position); flyAnim.t0.copy(controls.target); flyAnim.t1.set(tg[0], tg[1], tg[2]);
+        const dir = camera.position.clone().sub(controls.target).normalize(); if (dir.lengthSq() < 0.01) dir.set(0.35, 0.45, 0.82).normalize();
+        flyAnim.c1.copy(flyAnim.t1).addScaledVector(dir, dist);
+      };
+      triggerFlyToDist = (d) => triggerFlyTo([controls.target.x, controls.target.y, controls.target.z], d);
+
+      const raycaster = new THREE.Raycaster(), ptr = new THREE.Vector2(-99, -99); let downPos = [0, 0];
+      canvas.addEventListener("pointermove", (ev) => {
+        if (!fnMesh) return;
+        ptr.x = (ev.clientX / window.innerWidth) * 2 - 1; ptr.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(ptr, camera); const hits = raycaster.intersectObject(fnMesh, false);
+        const hid = hits.length > 0 && hits[0].instanceId !== undefined ? hits[0].instanceId : -1;
+        if (hid !== state.hoverFnId) { state.hoverFnId = hid; syncVisualBuffers(); }
+        if (hid >= 0) canvas.style.cursor = "pointer";
+        else {
+          const sHits = raycaster.intersectObjects(svcHitMeshes, false);
+          canvas.style.cursor = sHits.length > 0 ? "pointer" : "grab";
+        }
+      });
+      canvas.addEventListener("pointerdown", (ev) => { downPos = [ev.clientX, ev.clientY]; flyAnim.active = false; });
+      canvas.addEventListener("click", (ev) => {
+        if (!fnMesh || Math.hypot(ev.clientX - downPos[0], ev.clientY - downPos[1]) > 5) return;
+        ptr.x = (ev.clientX / window.innerWidth) * 2 - 1; ptr.y = -(ev.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(ptr, camera); const hits = raycaster.intersectObject(fnMesh, false);
+        if (hits.length > 0 && hits[0].instanceId !== undefined) { focusFunction(hits[0].instanceId, true); return; }
+        const sHits = raycaster.intersectObjects(svcHitMeshes, false);
+        if (sHits.length > 0 && sHits[0].object?.userData?.svcId) focusService(sHits[0].object.userData.svcId, true);
+      });
+
+      window.addEventListener("resize", () => {
+        const nw = window.innerWidth, nh = window.innerHeight, pr = Math.min(window.devicePixelRatio || 1, 2);
+        camera.aspect = nw / nh; camera.updateProjectionMatrix(); renderer.setPixelRatio(pr); renderer.setSize(nw, nh, false);
+        composer.setSize(nw, nh); bloomPass.setSize(nw, nh); css2DRenderer.setSize(nw, nh);
+        if (pktMat) pktMat.uniforms.uPixelRatio.value = pr;
+      });
+
+      const pv = new THREE.Vector3(), projectFn = (x, y, z) => { pv.set(x, y, z).project(camera); return { x: pv.x, y: pv.y, z: pv.z }; };
+
+      refreshFilterDropdownsAndHeader(); rebuildEngineScene(); syncVisualBuffers(); renderFilteredList(); updateDetailPanel();
+
+      let prevNow = performance.now(), prevTdSum = -1;
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - prevNow) / 1000); prevNow = now; const t = now * 0.001;
+
+        if (state.autoTourEnabled && !state.autoTourActive && now - state.lastInputAt >= AUTO_TOUR_DELAY_MS) { state.autoTourActive = true; state.lastTourSwitchAt = 0; }
+        if (state.autoTourActive) {
+          const ang = 0.22 * dt, rx = camera.position.x - controls.target.x, rz = camera.position.z - controls.target.z;
+          camera.position.x = controls.target.x + rx * Math.cos(ang) - rz * Math.sin(ang);
+          camera.position.z = controls.target.z + rx * Math.sin(ang) + rz * Math.cos(ang);
+          if (now - state.lastTourSwitchAt >= AUTO_TOUR_HOP_MS && sysData.services.length) {
+            state.lastTourSwitchAt = now; const s = sysData.services[state.tourCursor % sysData.services.length]; state.tourCursor++;
+            focusService(s.id, true);
+          }
+        }
+        if (flyAnim.active) {
+          const u = Math.min(1, (now - flyAnim.startAt) / flyAnim.dur), ease = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+          camera.position.lerpVectors(flyAnim.c0, flyAnim.c1, ease); controls.target.lerpVectors(flyAnim.t0, flyAnim.t1, ease);
+          if (u >= 1) flyAnim.active = false;
+        }
+
+        updateFunctionWorldPositions(dt);
+        const tdSum = state.globalTeardownCurrent + sysData.services.reduce((acc, s) => acc + s.localTeardown, 0);
+        if (Math.abs(tdSum - prevTdSum) > 0.001) { prevTdSum = tdSum; updateFnMatrices(); rebuildPipeCurvesFromWorldPos(); }
+
+        const dist = camera.position.distanceTo(controls.target), hasIso = state.isolatedSvcSet !== null;
+        const isMacroRole = state.activeArchetypeFilter === "macro-domain";
+        const isFnRole = state.activeArchetypeFilter === "function";
+        for (const mm of macroMeshes) {
+          mm.mat.uniforms.uAlpha.value = isMacroRole ? 0.96 : (dist > 45 ? 0.92 : (dist > 20 ? 0.65 : 0.28));
+          mm.mat.uniforms.uFocus.value = isMacroRole ? 1.45 : ((hasIso || state.viewMode === "xray" || isFnRole) ? 0.28 : 1.0);
+          mm.edgeMat.opacity = isMacroRole ? 0.68 : (dist > 45 ? 0.30 : 0.14);
+        }
+        for (const sv of svcVisuals) {
+          const st = getServiceStatus(sv.svc);
+          const isXrayRisk = state.viewMode === "xray" && (sv.svc.riskLevel === "critical" || sv.svc.riskLevel === "high" || sv.svc.spof);
+          const foc = state.viewMode === "xray"
+            ? ((isXrayRisk && (!hasIso || state.isolatedSvcSet.has(sv.svc.id))) ? 1.15 : 0.09)
+            : ((isMacroRole || isFnRole) ? 0.15 : (hasIso ? (state.isolatedSvcSet.has(sv.svc.id) ? 1.22 : 0.08) : 1.0));
+          const col = (st === "failed" || (state.viewMode === "xray" && (sv.svc.riskLevel === "critical" || sv.svc.riskLevel === "high")))
+            ? FLOW_COLORS.ERROR
+            : ((st === "fallback" || (state.viewMode === "xray" && sv.svc.spof)) ? FLOW_COLORS.FALLBACK : sv.baseCol);
+          const effTd = Math.max(state.globalTeardownCurrent, sv.svc.localTeardown);
+          const shellAlpha = (dist > 45 ? 0.34 : 0.74) * (sv.arch === "microservice" ? (1 - 0.52 * effTd) : 1.0);
+
+          for (const fm of sv.fresnelMats) {
+            fm.uniforms.uColor.value.set(...col);
+            fm.uniforms.uAlpha.value = shellAlpha;
+            fm.uniforms.uFocus.value = foc;
+          }
+          for (const am of sv.accentMats) {
+            if (!am.keepTint) am.mat.color.setRGB(...col);
+            am.mat.opacity = am.baseOp * (dist > 45 ? 0.55 : 1.0) * foc;
+          }
+          for (const pl of sv.plates) {
+            pl.wire.position.set((pl.subIdx - 1.5) * 0.38 * effTd, (1.5 - pl.subIdx) * (0.92 + 2.4 * effTd), 0);
+            pl.mat.opacity = (dist < 22 || effTd > 0.18 ? 0.68 : 0.18) * foc;
+            if (pl.slabMat) pl.slabMat.opacity = (0.08 + 0.24 * effTd) * foc;
+          }
+          for (const d of sv.discs) {
+            d.mesh.position.y = (1 - d.dIdx) * (1.38 + 1.75 * effTd);
+          }
+          if (sv.orbitPivot) sv.orbitPivot.rotation.y = t * 1.5 + sv.seed;
+          if (sv.pulseCube) {
+            const p = 0.84 + 0.20 * Math.sin(t * 9.5 + sv.seed);
+            sv.pulseCube.scale.setScalar(p);
+            sv.pulseCube.rotation.y = t * 0.85;
+          }
+          if (sv.queueBeads.length) {
+            sv.queueBeads.forEach((bm, k) => {
+              const uq = (t * 0.52 + k * 0.2 + sv.seed * 0.1) % 1;
+              bm.position.set(-1.92 + uq * 3.84, 0, 0);
+              bm.scale.setScalar((0.72 + 0.45 * Math.sin(uq * Math.PI)) * (foc > 0.3 ? 1 : 0.4));
+            });
+          }
+          if (sv.geoShell) { sv.geoShell.rotation.y = t * 0.32 + sv.seed; sv.geoShell.rotation.x = t * 0.18; }
+          if (sv.aiCore && sv.aiCoreMat) {
+            const beat = 0.5 + 0.5 * Math.sin(t * 4.6 + sv.seed);
+            sv.aiCore.scale.setScalar(0.82 + 0.30 * beat);
+            sv.aiCore.rotation.y = -t * 0.75;
+            sv.aiCoreMat.color.setRGB(0.659 + 0.266 * beat, 0.333 - 0.051 * beat, 0.969 - 0.369 * beat);
+          }
+          if (sv.extCage) { sv.extCage.rotation.y = -t * 0.55 + sv.seed; sv.extCage.rotation.z = 0.2 * Math.sin(t + sv.seed); }
+        }
+        if (fnMat) fnMat.uniforms.uTime.value = t;
+        if (pktMat) pktMat.uniforms.uTime.value = t;
+        controls.update();
+        updateLodOverlay(projectFn, dist, placeFnCard); updateAutoTourHud(now);
+        composer.render();
+        // Tarjetas DOM: se dibujan despues del bloom, en su propia capa, y se alinean a pixel entero
+        css2DRenderer.render(scene, camera); crispFnCard();
+      }
+      requestAnimationFrame(animate);
+    }
+
+    // Respaldo WebGL2 FBO Bloom Anti-CSP
+    function startWebGL2FallbackEngine() {
+      engineBadge.textContent = "WEBGL2 FBO · BLOOM";
+      const gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
+      if (!gl) { engineBadge.textContent = "WEBGL2 NO DISPONIBLE"; return; }
+
+      function m4Persp(fov, asp, n, f) { const t = 1 / Math.tan(fov * 0.5), nf = 1 / (n - f); return new Float32Array([t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) * nf, -1, 0, 0, 2 * f * n * nf, 0]); }
+      function m4Look(e, t, u) {
+        let zx = e[0] - t[0], zy = e[1] - t[1], zz = e[2] - t[2], l = Math.hypot(zx, zy, zz) || 1; zx /= l; zy /= l; zz /= l;
+        let xx = u[1] * zz - u[2] * zy, xy = u[2] * zx - u[0] * zz, xz = u[0] * zy - u[1] * zx; l = Math.hypot(xx, xy, xz) || 1; xx /= l; xy /= l; xz /= l;
+        const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+        return new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * e[0] + xy * e[1] + xz * e[2]), -(yx * e[0] + yy * e[1] + yz * e[2]), -(zx * e[0] + zy * e[1] + zz * e[2]), 1]);
+      }
+      function mulV4(m, v) { return [m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12]*v[3], m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13]*v[3], m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14]*v[3], m[3]*v[0]+m[7]*v[1]+m[11]*v[2]+m[15]*v[3]]; }
+      function mkPrg(vsS, fsS) { const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, vsS); gl.compileShader(vs); const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsS); gl.compileShader(fs); const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p); return p; }
+      function attr(loc, data, sz, use = gl.STATIC_DRAW) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0); return b; }
+
+      const PRG_SPH = mkPrg(`#version 300 es
+        precision highp float; layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec4 aPR; layout(location=3) in vec3 aC; layout(location=4) in float aF; layout(location=5) in float aSt; layout(location=6) in float aSd;
+        uniform mat4 uV, uP; uniform float uT; out vec3 vNV, vVP, vCol; out float vF, vSt, vBt;
+        void main(){ vCol=aC; vF=aF; vSt=aSt; vBt=0.5+0.5*sin(uT*6.5+aSd); vec4 mv=uV*vec4(aPR.xyz+p*(aPR.w*(aSt>0.5&&aSt<1.5?(1.0+0.22*vBt):1.0)),1.0); vVP=-mv.xyz; vNV=normalize(mat3(uV)*n); gl_Position=uP*mv; }`,
+        `#version 300 es
+        precision highp float; in vec3 vNV, vVP, vCol; in float vF, vSt, vBt; out vec4 o;
+        void main(){ float core=pow(clamp(dot(normalize(vNV),normalize(vVP)),0.0,1.0),1.35); vec3 c=vSt>0.5&&vSt<1.5?mix(vec3(0.925,0.282,0.6),vec3(1.0,0.45,0.45),vBt):(vSt>1.5?mix(vec3(0.961,0.62,0.043),vec3(1.0,0.8,0.25),vBt):vCol); float fl=vSt>0.5&&vSt<1.5?0.5+0.6*vBt:(vSt>1.5?0.35+0.35*vBt:0.0); o=vec4(c*(vF*(0.75+0.55*core+fl)),1.0); }`);
+      const PRG_LN = mkPrg(`#version 300 es
+        precision highp float; layout(location=0) in vec3 p; layout(location=1) in vec3 aC; layout(location=2) in float aF; layout(location=3) in float aM; uniform mat4 uV, uP; out vec3 vC; out float vF, vM;
+        void main(){ vC=aC; vF=aF; vM=aM; gl_Position=uP*uV*vec4(p,1.0); }`,
+        `#version 300 es
+        precision highp float; in vec3 vC; in float vF, vM; out vec4 o;
+        void main(){ if(vM<-0.5) discard; vec3 c=vM>1.5?vec3(0.961,0.62,0.043):(vM>0.5?vec3(0.925,0.282,0.6):vC); o=vec4(c*(0.45+0.72*vF), clamp((0.08+0.52*vF),0.04,0.92)); }`);
+      const PRG_PK = mkPrg(`#version 300 es
+        precision highp float; layout(location=0) in vec3 p0; layout(location=1) in vec3 p1; layout(location=2) in vec3 p2; layout(location=3) in float ph; layout(location=4) in float sp; layout(location=5) in float sz; layout(location=6) in vec3 col; layout(location=7) in float foc; layout(location=8) in float md;
+        uniform mat4 uV, uP; uniform float uT, uDpr; out vec3 vC; out float vF, vL, vH;
+        void main(){ vH=md<-0.5?1.0:0.0; float t=fract(ph+uT*sp*(md>1.5?1.65:(md>0.5?0.32:1.0))), omt=1.0-t; vec4 mv=uV*vec4(omt*omt*p0+2.0*omt*t*p1+t*t*p2,1.0); vC=md>1.5?vec3(0.961,0.62,0.043):(md>0.5?vec3(0.925,0.282,0.6):col); vF=foc*(md>0.5?1.4:1.0); vL=sin(t*3.1415926); gl_PointSize=vH>0.5?0.0:clamp((sz*24.0*uDpr)/max(1.8,-mv.z*0.22),3.0,22.0); gl_Position=uP*mv; }`,
+        `#version 300 es
+        precision highp float; in vec3 vC; in float vF, vL, vH; out vec4 o;
+        void main(){ if(vH>0.5) discard; float d=length(gl_PointCoord-vec2(0.5))*2.0; if(d>1.0) discard; float en=(0.45+0.9*vF)*exp(-d*d*4.0)*vL; o=vec4(vC*1.2*en, clamp(en,0.0,0.95)); }`);
+      const PRG_FR = mkPrg(`#version 300 es
+        precision highp float; layout(location=0) in vec3 p; layout(location=1) in vec3 n; uniform mat4 uV, uP; uniform vec3 uOff; out vec3 vWN, vWP;
+        void main(){ vWP=p+uOff; vWN=normalize(n); gl_Position=uP*uV*vec4(vWP,1.0); }`,
+        `#version 300 es
+        precision highp float; uniform vec3 uCam, uCol; uniform float uAl, uFoc; in vec3 vWN, vWP; out vec4 o;
+        void main(){ float fr=pow(clamp(1.0-abs(dot(normalize(vWN),normalize(uCam-vWP))),0.0,1.0),2.55); o=vec4(uCol*(0.45+0.7*fr)*(0.35+0.65*uFoc), clamp(uAl*(0.02+0.34*fr)*(0.22+0.78*uFoc),0.0,0.78)); }`);
+      const VS_Q = `#version 300 es
+        precision highp float; layout(location=0) in vec2 q; out vec2 uv; void main(){uv=q*0.5+0.5;gl_Position=vec4(q,0,1);}`;
+      const PRG_BR = mkPrg(VS_Q, `#version 300 es
+        precision highp float; uniform sampler2D uT; in vec2 uv; out vec4 o; void main(){ vec3 c=texture(uT,uv).rgb; o=vec4(c*smoothstep(0.52,0.75,dot(c,vec3(0.21,0.72,0.07))),1); }`);
+      const PRG_BL = mkPrg(VS_Q, `#version 300 es
+        precision highp float; uniform sampler2D uT; uniform vec2 uD; in vec2 uv; out vec4 o; void main(){ o=vec4(texture(uT,uv).rgb*0.23+texture(uT,uv+uD*1.4).rgb*0.31+texture(uT,uv-uD*1.4).rgb*0.31+texture(uT,uv+uD*3.2).rgb*0.075+texture(uT,uv-uD*3.2).rgb*0.075,1); }`);
+      const PRG_CP = mkPrg(VS_Q, `#version 300 es
+        precision highp float; uniform sampler2D uS, uB; in vec2 uv; out vec4 o; void main(){ vec3 x=texture(uS,uv).rgb+texture(uB,uv).rgb*0.68; o=vec4(clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0,1),1); }`);
+
+      const sv=[], sn=[], si=[];
+      for(let r=0;r<=10;r++){const v=r/10*Math.PI,s=Math.sin(v),c=Math.cos(v);for(let k=0;k<=14;k++){const u=k/14*Math.PI*2;sv.push(s*Math.cos(u),c,s*Math.sin(u));sn.push(s*Math.cos(u),c,s*Math.sin(u));}}
+      for(let r=0;r<10;r++)for(let k=0;k<14;k++){const a=r*15+k,b=a+1,c=a+15,d=c+1;si.push(a,c,b,b,c,d);}
+      const vaoQ=gl.createVertexArray(); gl.bindVertexArray(vaoQ); attr(0,new Float32Array([-1,-1,1,-1,-1,1,1,1]),2);
+
+      let vaoSph=null, bFPR=null, bFF=null, bFS=null, fPR=null, fFoc=null, fSt=null;
+      let vaoLn=null, bLP=null, bLF=null, bLM=null, lP=null, lF=null, lM=null, lIdxLen=0;
+      let vaoPk=null, bP0=null, bP1=null, bP2=null, bPF=null, bPM=null, p0=null, p1=null, p2=null, pFo=null, pMd=null, pkCnt=0;
+      let macroVaos=[], svcVaos=[];
+      const SEGS=18, VPE=SEGS+1;
+
+      function syncGeometry() {
+        const fnCount = sysData.functions.length, pCnt = sysData.pipes.length;
+        for(let i=0;i<fnCount;i++){const f=sysData.functions[i];fPR[i*4]=f.worldPos[0];fPR[i*4+1]=f.worldPos[1];fPR[i*4+2]=f.worldPos[2];fPR[i*4+3]=f.radius*(i===state.selectedFnId?1.45:1);}
+        gl.bindBuffer(gl.ARRAY_BUFFER,bFPR); gl.bufferSubData(gl.ARRAY_BUFFER,0,fPR);
+        for(let pi=0;pi<pCnt;pi++){const p=sysData.pipes[pi],a=sysData.functions[p.u].worldPos,b=sysData.functions[p.v].worldPos,ay=p.isFallback?5.6:(p.tier==="macro"?4.4:(p.tier==="service"?2.6:0.7)),mx=(a[0]+b[0])*0.5,my=(a[1]+b[1])*0.5+ay,mz=(a[2]+b[2])*0.5;p._p0=a;p._p1=[mx,my,mz];p._p2=b;for(let s=0;s<VPE;s++){const t=s/SEGS,o=1-t,v3=(pi*VPE+s)*3;lP[v3]=o*o*a[0]+2*o*t*mx+t*t*b[0];lP[v3+1]=o*o*a[1]+2*o*t*my+t*t*b[1];lP[v3+2]=o*o*a[2]+2*o*t*mz+t*t*b[2];}}
+        gl.bindBuffer(gl.ARRAY_BUFFER,bLP); gl.bufferSubData(gl.ARRAY_BUFFER,0,lP);
+        for(let i=0;i<pkCnt;i++){const p=sysData.pipes[sysData.pulses[i].pipeId],i3=i*3;p0[i3]=p._p0[0];p0[i3+1]=p._p0[1];p0[i3+2]=p._p0[2];p1[i3]=p._p1[0];p1[i3+1]=p._p1[1];p1[i3+2]=p._p1[2];p2[i3]=p._p2[0];p2[i3+1]=p._p2[1];p2[i3+2]=p._p2[2];}
+        gl.bindBuffer(gl.ARRAY_BUFFER,bP0); gl.bufferSubData(gl.ARRAY_BUFFER,0,p0);
+        gl.bindBuffer(gl.ARRAY_BUFFER,bP1); gl.bufferSubData(gl.ARRAY_BUFFER,0,p1);
+        gl.bindBuffer(gl.ARRAY_BUFFER,bP2); gl.bufferSubData(gl.ARRAY_BUFFER,0,p2);
+      }
+
+      rebuildEngineScene = () => {
+        const fnCount=sysData.functions.length, pCnt=sysData.pipes.length; pkCnt=sysData.pulses.length;
+        fPR=new Float32Array(fnCount*4); fFoc=new Float32Array(fnCount); fSt=new Float32Array(fnCount);
+        const fCol=new Float32Array(fnCount*3), fSd=new Float32Array(fnCount);
+        for(let i=0;i<fnCount;i++){const f=sysData.functions[i],c=f.nodeType==="API"?FLOW_COLORS.API:(f.nodeType==="DB"||f.nodeType==="Cola"?FLOW_COLORS.DB:FLOW_COLORS.AI);fCol[i*3]=c[0];fCol[i*3+1]=c[1];fCol[i*3+2]=c[2];fFoc[i]=1;fSd[i]=i*0.71;}
+        vaoSph=gl.createVertexArray(); gl.bindVertexArray(vaoSph); attr(0,new Float32Array(sv),3); attr(1,new Float32Array(sn),3);
+        const bSI=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,bSI); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(si),gl.STATIC_DRAW);
+        bFPR=attr(2,fPR,4,gl.DYNAMIC_DRAW); gl.vertexAttribDivisor(2,1); attr(3,fCol,3); gl.vertexAttribDivisor(3,1);
+        bFF=attr(4,fFoc,1,gl.DYNAMIC_DRAW); gl.vertexAttribDivisor(4,1); bFS=attr(5,fSt,1,gl.DYNAMIC_DRAW); gl.vertexAttribDivisor(5,1); attr(6,fSd,1); gl.vertexAttribDivisor(6,1);
+
+        const totV=pCnt*VPE, lC=new Float32Array(totV*3), lI=new Uint32Array(pCnt*SEGS*2); lP=new Float32Array(totV*3); lF=new Float32Array(totV); lM=new Float32Array(totV); let lip=0;
+        for(let i=0;i<pCnt;i++){const p=sysData.pipes[i],c=FLOW_COLORS[p.flowType]||FLOW_COLORS.API;for(let s=0;s<VPE;s++){const v=i*VPE+s;lC[v*3]=c[0];lC[v*3+1]=c[1];lC[v*3+2]=c[2];lF[v]=1;lM[v]=p.mode;if(s<SEGS){lI[lip++]=v;lI[lip++]=v+1;}}}
+        lIdxLen=lI.length; vaoLn=gl.createVertexArray(); gl.bindVertexArray(vaoLn); bLP=attr(0,lP,3,gl.DYNAMIC_DRAW); attr(1,lC,3); bLF=attr(2,lF,1,gl.DYNAMIC_DRAW); bLM=attr(3,lM,1,gl.DYNAMIC_DRAW);
+        const bLI=gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,bLI); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,lI,gl.STATIC_DRAW);
+
+        p0=new Float32Array(pkCnt*3); p1=new Float32Array(pkCnt*3); p2=new Float32Array(pkCnt*3); pFo=new Float32Array(pkCnt); pMd=new Float32Array(pkCnt);
+        const pPh=new Float32Array(pkCnt), pSp=new Float32Array(pkCnt), pSz=new Float32Array(pkCnt), pCo=new Float32Array(pkCnt*3);
+        for(let i=0;i<pkCnt;i++){const pl=sysData.pulses[i],p=sysData.pipes[pl.pipeId],c=FLOW_COLORS[p.flowType]||FLOW_COLORS.API;pPh[i]=pl.phase;pSp[i]=pl.speed;pSz[i]=pl.size;pCo[i*3]=c[0];pCo[i*3+1]=c[1];pCo[i*3+2]=c[2];pFo[i]=1;pMd[i]=p.mode;}
+        vaoPk=gl.createVertexArray(); gl.bindVertexArray(vaoPk); bP0=attr(0,p0,3,gl.DYNAMIC_DRAW); bP1=attr(1,p1,3,gl.DYNAMIC_DRAW); bP2=attr(2,p2,3,gl.DYNAMIC_DRAW);
+        attr(3,pPh,1); attr(4,pSp,1); attr(5,pSz,1); attr(6,pCo,3); bPF=attr(7,pFo,1,gl.DYNAMIC_DRAW); bPM=attr(8,pMd,1,gl.DYNAMIC_DRAW);
+
+        macroVaos=sysData.macros.map((m)=>{const g=makePrismaticMacroShellGeo(m.radii[0],m.radii[1],m.radii[2]),v=gl.createVertexArray();gl.bindVertexArray(v);attr(0,g.positions,3);attr(1,g.normals,3);const b=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,g.indices,gl.STATIC_DRAW);return{m,vao:v,count:g.indices.length};});
+        svcVaos=sysData.services.map((s)=>{const g=makeArchetypeProceduralGeo(s.archetype||"microservice"),v=gl.createVertexArray();gl.bindVertexArray(v);attr(0,g.positions,3);attr(1,g.normals,3);const b=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,b);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,g.indices,gl.STATIC_DRAW);return{s,vao:v,count:g.indices.length};});
+        updateFunctionWorldPositions(0.016); syncGeometry();
+      };
+
+      syncVisualBuffers = () => {
+        const hasIso = state.isolatedFnSet !== null;
+        for(let i=0;i<sysData.functions.length;i++){const [foc,st]=computeFnFocusAndState(i); fFoc[i]=foc; fSt[i]=st;}
+        gl.bindBuffer(gl.ARRAY_BUFFER,bFS); gl.bufferSubData(gl.ARRAY_BUFFER,0,fSt); gl.bindBuffer(gl.ARRAY_BUFFER,bFF); gl.bufferSubData(gl.ARRAY_BUFFER,0,fFoc);
+        for(let pi=0;pi<sysData.pipes.length;pi++){const p=sysData.pipes[pi],foc=(state.viewMode==="xray"?(fFoc[p.u]>1.2||fFoc[p.v]>1.2?1.35:0.10):(state.activeArchetypeFilter==="macro-domain"?0.16:(p.mode>0.5?1.45:(hasIso?(state.isolatedFnSet.has(p.u)||state.isolatedFnSet.has(p.v)?1.15:0.08):1))));p.focus=foc;for(let s=0;s<VPE;s++){lF[pi*VPE+s]=foc;lM[pi*VPE+s]=p.mode;}}
+        gl.bindBuffer(gl.ARRAY_BUFFER,bLF); gl.bufferSubData(gl.ARRAY_BUFFER,0,lF); gl.bindBuffer(gl.ARRAY_BUFFER,bLM); gl.bufferSubData(gl.ARRAY_BUFFER,0,lM);
+        for(let i=0;i<pkCnt;i++){const p=sysData.pipes[sysData.pulses[i].pipeId];pFo[i]=p.focus;pMd[i]=p.mode;}
+        gl.bindBuffer(gl.ARRAY_BUFFER,bPF); gl.bufferSubData(gl.ARRAY_BUFFER,0,pFo); gl.bindBuffer(gl.ARRAY_BUFFER,bPM); gl.bufferSubData(gl.ARRAY_BUFFER,0,pMd);
+        syncGeometry();
+      };
+
+      function mkFbo(w,h,dp){const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);if(dp){const r=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,r);gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,r);}return{f,t,w,h};}
+      let W=2,H=2,dpr=1,sT,pT,qT;
+      function rsz(){dpr=Math.min(window.devicePixelRatio||1,2);W=Math.max(2,Math.floor(innerWidth*dpr));H=Math.max(2,Math.floor(innerHeight*dpr));canvas.width=W;canvas.height=H;sT=mkFbo(W,H,true);pT=mkFbo(Math.max(2,W>>1),Math.max(2,H>>1),false);qT=mkFbo(pT.w,pT.h,false);}
+      rsz(); addEventListener("resize", rsz);
+
+      const cam = { yaw: 0.0, pitch: 0.455, dist: 52.3, target: [0, 0, 0], yv: 0, pv: 0 };
+      const flyAnim = { active: false, startAt: 0, dur: 1200, t0: [0,0,0], t1: [0,0,0], d0: 52.3, d1: 52.3 };
+      triggerFlyTo = (tg, d = 12) => { flyAnim.active=true; flyAnim.startAt=performance.now(); flyAnim.t0=[...cam.target]; flyAnim.t1=[...tg]; flyAnim.d0=cam.dist; flyAnim.d1=d; };
+      triggerFlyToDist = (d) => triggerFlyTo(cam.target, d);
+
+      let drag=false, lastD=[0,0], downD=[0,0], lastVP=null;
+      canvas.addEventListener("pointerdown",(e)=>{drag=true;flyAnim.active=false;lastD=[e.clientX,e.clientY];downD=[e.clientX,e.clientY];});
+      addEventListener("pointerup",()=>{drag=false;});
+      canvas.addEventListener("pointermove",(e)=>{
+        if(drag){const dx=e.clientX-lastD[0],dy=e.clientY-lastD[1];lastD=[e.clientX,e.clientY];cam.yv=-dx*0.005;cam.pv=dy*0.005;cam.yaw+=cam.yv;cam.pitch=Math.max(-1.35,Math.min(1.35,cam.pitch+cam.pv));return;}
+        if(lastVP && fPR){
+          const nx=e.clientX/innerWidth*2-1,ny=-(e.clientY/innerHeight)*2+1; let best=-1,bz=999;
+          for(let i=0;i<sysData.functions.length;i++){const q=mulV4(lastVP,[fPR[i*4],fPR[i*4+1],fPR[i*4+2],1]);if(q[3]<=0.1)continue;const sx=q[0]/q[3],sy=q[1]/q[3],sz=q[2]/q[3];if(Math.hypot(sx-nx,sy-ny)<0.032&&sz<bz){bz=sz;best=i;}}
+          if(best!==state.hoverFnId){state.hoverFnId=best;canvas.style.cursor=best>=0?"pointer":"grab";syncVisualBuffers();}
+        }
+      });
+      canvas.addEventListener("wheel",(e)=>{flyAnim.active=false;cam.dist=Math.max(2.5,Math.min(95,cam.dist*(1+e.deltaY*0.001)));},{passive:true});
+      canvas.addEventListener("click",(e)=>{if(Math.hypot(e.clientX-downD[0],e.clientY-downD[1])>5||!lastVP)return;if(state.hoverFnId>=0)focusFunction(state.hoverFnId,true);});
+
+      refreshFilterDropdownsAndHeader(); rebuildEngineScene(); syncVisualBuffers(); renderFilteredList(); updateDetailPanel();
+      let prevN = performance.now(), prevTd = -1;
+      function loop(now) {
+        requestAnimationFrame(loop);
+        const dt = Math.min(0.05, (now - prevN) / 1000); prevN = now; const t = now * 0.001;
+        if (state.autoTourEnabled && !state.autoTourActive && now - state.lastInputAt >= AUTO_TOUR_DELAY_MS) { state.autoTourActive = true; state.lastTourSwitchAt = 0; }
+        if (state.autoTourActive) {
+          cam.yaw += 0.22 * dt;
+          if (now - state.lastTourSwitchAt >= AUTO_TOUR_HOP_MS && sysData.services.length) { state.lastTourSwitchAt = now; const s = sysData.services[state.tourCursor % sysData.services.length]; state.tourCursor++; focusService(s.id, true); }
+        }
+        if (flyAnim.active) {
+          const u = Math.min(1, (now - flyAnim.startAt) / flyAnim.dur), e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+          for (let k = 0; k < 3; k++) cam.target[k] = flyAnim.t0[k] + (flyAnim.t1[k] - flyAnim.t0[k]) * e;
+          cam.dist = flyAnim.d0 + (flyAnim.d1 - flyAnim.d0) * e; if (u >= 1) flyAnim.active = false;
+        } else if (!drag && !state.autoTourActive) { cam.yaw += cam.yv; cam.pitch = Math.max(-1.35, Math.min(1.35, cam.pitch + cam.pv)); cam.yv *= 0.9; cam.pv *= 0.9; }
+
+        updateFunctionWorldPositions(dt);
+        const tdSum = state.globalTeardownCurrent + sysData.services.reduce((a, s) => a + s.localTeardown, 0);
+        if (Math.abs(tdSum - prevTd) > 0.001) { prevTd = tdSum; syncGeometry(); }
+
+        const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), eye = [cam.target[0] + cam.dist * cp * Math.sin(cam.yaw), cam.target[1] + cam.dist * sp, cam.target[2] + cam.dist * cp * Math.cos(cam.yaw)];
+        const view = m4Look(eye, cam.target, [0, 1, 0]), proj = m4Persp(45 * Math.PI / 180, W / H, 0.2, 220), vp = new Float32Array(16);
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) vp[c * 4 + r] = proj[r] * view[c * 4] + proj[r + 4] * view[c * 4 + 1] + proj[r + 8] * view[c * 4 + 2] + proj[r + 12] * view[c * 4 + 3];
+        lastVP = vp;
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sT.f); gl.viewport(0, 0, W, H); gl.clearColor(0.043, 0.051, 0.075, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND);
+        gl.useProgram(PRG_SPH); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_SPH,"uV"),false,view); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_SPH,"uP"),false,proj); gl.uniform1f(gl.getUniformLocation(PRG_SPH,"uT"),t);
+        gl.bindVertexArray(vaoSph); gl.drawElementsInstanced(gl.TRIANGLES, si.length, gl.UNSIGNED_SHORT, 0, sysData.functions.length);
+
+        gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(PRG_LN); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_LN,"uV"),false,view); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_LN,"uP"),false,proj);
+        gl.bindVertexArray(vaoLn); gl.drawElements(gl.LINES, lIdxLen, gl.UNSIGNED_INT, 0);
+
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.useProgram(PRG_PK); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_PK,"uV"),false,view); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_PK,"uP"),false,proj);
+        gl.uniform1f(gl.getUniformLocation(PRG_PK,"uT"),t); gl.uniform1f(gl.getUniformLocation(PRG_PK,"uDpr"),dpr); gl.bindVertexArray(vaoPk); gl.drawArrays(gl.POINTS, 0, pkCnt);
+
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE); gl.useProgram(PRG_FR);
+        gl.uniformMatrix4fv(gl.getUniformLocation(PRG_FR,"uV"),false,view); gl.uniformMatrix4fv(gl.getUniformLocation(PRG_FR,"uP"),false,proj); gl.uniform3fv(gl.getUniformLocation(PRG_FR,"uCam"),eye);
+        const hasIso = state.isolatedSvcSet !== null;
+        const isMacroRole = state.activeArchetypeFilter === "macro-domain";
+        const isFnRole = state.activeArchetypeFilter === "function";
+        for (const sv of svcVaos) {
+          const st = getServiceStatus(sv.s), isXR = state.viewMode === "xray" && (sv.s.riskLevel === "critical" || sv.s.riskLevel === "high" || sv.s.spof);
+          const baseCol = getArchetypeColor(sv.s.archetype || "microservice");
+          const col = (st === "failed" || (state.viewMode === "xray" && (sv.s.riskLevel === "critical" || sv.s.riskLevel === "high"))) ? FLOW_COLORS.ERROR : ((st === "fallback" || (state.viewMode === "xray" && sv.s.spof)) ? FLOW_COLORS.FALLBACK : baseCol);
+          gl.uniform3fv(gl.getUniformLocation(PRG_FR,"uOff"),sv.s.pos); gl.uniform3fv(gl.getUniformLocation(PRG_FR,"uCol"),col);
+          gl.uniform1f(gl.getUniformLocation(PRG_FR,"uAl"),cam.dist>45?0.32:0.74);
+          gl.uniform1f(gl.getUniformLocation(PRG_FR,"uFoc"),state.viewMode==="xray"?((isXR&&(!hasIso||state.isolatedSvcSet.has(sv.s.id)))?1.15:0.09):((isMacroRole||isFnRole)?0.15:(hasIso?(state.isolatedSvcSet.has(sv.s.id)?1.22:0.08):1)));
+          gl.bindVertexArray(sv.vao); gl.drawElements(gl.TRIANGLES, sv.count, gl.UNSIGNED_SHORT, 0);
+        }
+        for (const mv of macroVaos) {
+          gl.uniform3fv(gl.getUniformLocation(PRG_FR,"uOff"),mv.m.pos); gl.uniform3fv(gl.getUniformLocation(PRG_FR,"uCol"),FLOW_COLORS.API);
+          gl.uniform1f(gl.getUniformLocation(PRG_FR,"uAl"),isMacroRole?0.96:(cam.dist>45?0.92:0.45)); gl.uniform1f(gl.getUniformLocation(PRG_FR,"uFoc"),isMacroRole?1.45:((hasIso||state.viewMode==="xray"||isFnRole)?0.28:1));
+          gl.bindVertexArray(mv.vao); gl.drawElements(gl.TRIANGLES, mv.count, gl.UNSIGNED_SHORT, 0);
+        }
+
+        gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(vaoQ);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,pT.f); gl.viewport(0,0,pT.w,pT.h); gl.useProgram(PRG_BR); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,sT.t); gl.uniform1i(gl.getUniformLocation(PRG_BR,"uT"),0); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+        for(let p=0;p<2;p++){
+          gl.bindFramebuffer(gl.FRAMEBUFFER,qT.f); gl.useProgram(PRG_BL); gl.bindTexture(gl.TEXTURE_2D,pT.t); gl.uniform1i(gl.getUniformLocation(PRG_BL,"uT"),0); gl.uniform2f(gl.getUniformLocation(PRG_BL,"uD"),1.5/pT.w,0); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+          gl.bindFramebuffer(gl.FRAMEBUFFER,pT.f); gl.bindTexture(gl.TEXTURE_2D,qT.t); gl.uniform2f(gl.getUniformLocation(PRG_BL,"uD"),0,1.5/pT.h); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H); gl.useProgram(PRG_CP);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,sT.t); gl.uniform1i(gl.getUniformLocation(PRG_CP,"uS"),0);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,pT.t); gl.uniform1i(gl.getUniformLocation(PRG_CP,"uB"),1);
+        gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+
+        const projFn = (x, y, z) => { const p = mulV4(vp, [x, y, z, 1]); return p[3] <= 0.1 ? null : { x: p[0] / p[3], y: p[1] / p[3], z: p[2] / p[3] }; };
+        updateLodOverlay(projFn, cam.dist); updateAutoTourHud(now);
+      }
+      requestAnimationFrame(loop);
+    }
+
+    async function boot() {
+      try { await startThreeJsEngine(); }
+      catch (_) { startWebGL2FallbackEngine(); }
+    }
+    boot();
+  </script>
+</body>
+</html>

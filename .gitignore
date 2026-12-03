@@ -1,0 +1,8 @@
+node_modules/
+.system-teardown/
+system_architecture_3d.html
+system_flow_3d.html
+AUDIT_REPORT.md
+.DS_Store
+Thumbs.db
+*.log
